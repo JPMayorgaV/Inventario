@@ -7,7 +7,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const ESTADOS = ['Operativo','Prestado / en uso','En reparación','Dañado','Dado de baja'];
 const MOTIVOS = {
   entrada: ['Ingreso adicional','Compra','Donación','Encontrado / recuperado','Devolución de préstamo','Ajuste de inventario'],
-  salida: ['Préstamo','Entrega definitiva','Uso / consumo','Baja (daño o pérdida)','Ajuste de inventario']
+  salida: ['Préstamo','Entrega definitiva','Uso / consumo','Baja (daño o pérdida)','Ajuste de inventario'],
+  cambio: ['Se dañó','Reparado','Revisión técnica','Enviado a reparación','Corrección']
 };
 const DEF_OPS = { categoria: ['Tecnología','Herramientas','Equipos dañados'], estado: ESTADOS };
 const DEF_CAMPOS = [
@@ -16,6 +17,8 @@ const DEF_CAMPOS = [
   { k: 'estado', l: 'Estado' }, { k: 'ubicacion', l: 'Ubicación' }, { k: 'responsable', l: 'Responsable' },
   { k: 'unidad', l: 'Unidad (unidades, cajas, rollos…)' }, { k: 'fecha', l: 'Fecha de adquisición' }, { k: 'notas', l: 'Notas' }
 ].map(c => Object.assign({ show: true, alta: false, tipo: DEF_OPS[c.k] ? 'lista' : 'texto', ops: (DEF_OPS[c.k] || []).slice() }, c));
+const signo = t => t === 'salida' ? -1 : t === 'cambio' ? 0 : 1;
+const estados = () => { const c = campos().find(x => x.k === 'estado'); return (c && c.ops && c.ops.length) ? c.ops : ESTADOS; };
 const estCls = e => e==='Operativo'?'e-ok':e==='Prestado / en uso'?'e-uso':(e==='En reparación'||e==='Dañado')?'e-rep':'e-baja';
 const foto = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w600';
 const imgTag = (src, cls) => src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${cls ? `class="${cls}"` : ''} onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',id:this.id,textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`;
@@ -228,7 +231,7 @@ function merge() {
   }
   movs = mv.filter(m => m.anulado !== 'SI').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn || '').localeCompare(String(b.registradoEn || '')));
   const st = {}, hay = new Set();
-  for (const m of movs) { hay.add(m.equipoId); st[m.equipoId] = (st[m.equipoId] || 0) + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0); }
+  for (const m of movs) { hay.add(m.equipoId); st[m.equipoId] = (st[m.equipoId] || 0) + signo(m.tipo) * (Number(m.cantidad) || 0); }
   items = [...map.values()].map(i => Object.assign(i, { _stock: hay.has(i.id) ? st[i.id] : (Number(i.cantidad) || 0) }));
 }
 const byId = id => items.find(i => i.id === id);
@@ -329,7 +332,7 @@ function renderEq() {
       <span class="sub">${esc([i.marca, i.modelo].filter(Boolean).join(' · ') || i.categoria || '')}</span>
       <span class="meta">
         ${i._pend ? `<span class="chip pend">⏳ por subir</span>` : ''}
-        ${i.estado ? `<span class="chip ${estCls(i.estado)}">${esc(i.estado)}</span>` : ''}
+        ${chipsEstado(i.id)}
         ${i.codigo ? `<span class="chip ${dup ? 'dup' : ''}">${esc(i.codigo)}${dup ? ' · repetido' : ''}</span>` : ''}
         ${i.ubicacion ? `<span class="chip">📍 ${esc(i.ubicacion)}</span>` : ''}
       </span></span>
@@ -337,16 +340,18 @@ function renderEq() {
   }).join('');
 }
 function mvHTML(m, conNombre, saldo) {
-  const sal = m.tipo === 'salida';
-  const titulo = (sal ? '－ ' : '＋ ') + (m.motivo || (sal ? 'Salida' : 'Entrada'));
+  const sal = m.tipo === 'salida', cam = m.tipo === 'cambio';
+  const titulo = cam ? '⇄ ' + (m.motivo || 'Cambio de estado') : (sal ? '－ ' : '＋ ') + (m.motivo || (sal ? 'Salida' : 'Entrada'));
   const quien = m.contraparte ? (sal ? 'Para: ' : 'De: ') + m.contraparte : '';
+  const est = cam ? `${m.estadoDe || '?'} → ${m.estado || '?'}` : (m.estado ? 'Estado: ' + m.estado : '');
   return `<button class="mv" data-mv="${esc(m.id)}">
-    <span><span class="t ${sal ? 'outc' : 'in'}">${esc(titulo)}</span>${m._pend ? ' <span class="chip pend">⏳</span>' : ''}${m.motivo === 'Entrega definitiva' ? ' <span class="chip">📄 constancia</span>' : ''}
+    <span><span class="t ${cam ? '' : sal ? 'outc' : 'in'}">${esc(titulo)}</span>${m._pend ? ' <span class="chip pend">⏳</span>' : ''}${m.motivo === 'Entrega definitiva' ? ' <span class="chip">📄 constancia</span>' : ''}
       ${conNombre ? `<span class="sub" style="color:var(--ink);font-weight:600">${esc(m.nombre || (byId(m.equipoId) || {}).nombre || '')}</span>` : ''}
       <span class="sub">${esc([fmtF(m.fecha), quien, m.destino].filter(Boolean).join(' · '))}</span>
+      ${est ? `<span class="sub" style="color:var(--ink)">${esc(est)}</span>` : ''}
       ${m.ids ? `<span class="sub">ID: ${esc(splitIds(m.ids).join(', ').slice(0, 160))}</span>` : ''}
       <span class="sub">Registró: ${esc(m.registradoPor || '—')}</span></span>
-    <span class="q ${sal ? 'outc' : 'in'}">${sal ? '−' : '+'}${esc(m.cantidad)}${saldo != null ? `<small>saldo ${esc(saldo)}</small>` : ''}</span></button>`;
+    <span class="q ${cam ? '' : sal ? 'outc' : 'in'}">${cam ? '⇄' : sal ? '−' : '+'}${esc(m.cantidad)}${saldo != null ? `<small>saldo ${esc(saldo)}</small>` : ''}</span></button>`;
 }
 function renderKx() {
   const q = norm($('kq').value), t = $('kTipo').value;
@@ -370,19 +375,20 @@ function showDet(id) {
   $('detSub').textContent = [it.marca, it.modelo].filter(Boolean).join(' · ');
   $('detStk').textContent = it._stock; $('detStk').style.color = it._stock <= 0 ? 'var(--bad)' : '';
   $('detUni').textContent = (it.unidad || 'unidades') + ' en stock';
-  $('detChips').innerHTML = [it._pend ? '<span class="chip pend">⏳ por subir</span>' : '', it.estado ? `<span class="chip ${estCls(it.estado)}">${esc(it.estado)}</span>` : '', it.codigo ? `<span class="chip">${esc(it.codigo)}</span>` : ''].join('');
+  $('detChips').innerHTML = [it._pend ? '<span class="chip pend">⏳ por subir</span>' : '', chipsEstado(id), it.codigo ? `<span class="chip">${esc(it.codigo)}</span>` : ''].join('');
   $('detKv').innerHTML = campos().filter(c => c.show && !['estado','codigo','marca','modelo'].includes(c.k)).map(c => { const v = getVal(it, c.k); return v ? `<dt>${esc(c.l)}</dt><dd>${esc(c.k === 'fecha' ? fmtF(v) : v)}</dd>` : ''; }).join('') +
     (it.creadoPor ? `<dt>Registrado por</dt><dd>${esc(it.creadoPor)} · ${esc(fmtF(it.creadoEn))}</dd>` : '');
-  const enSt = idsEnStock(id);
-  $('detIds').innerHTML = enSt.length ? `<h3 class="sec">Unidades en bodega con ID (${enSt.length})</h3><div class="idchips">${enSt.map(v => `<span>${esc(v)}</span>`).join('')}</div>${it._stock > enSt.length ? `<div class="hint">${it._stock - enSt.length} unidad(es) sin ID</div>` : ''}` : '';
+  const { idEst } = desglose(id), enSt = Object.keys(idEst);
+  $('detIds').innerHTML = enSt.length ? `<h3 class="sec">Unidades en bodega con ID (${enSt.length})</h3><div class="idchips">${enSt.map(v => `<span class="${estCls(idEst[v])}">${esc(v)}${idEst[v] !== 'Operativo' ? ' · ' + esc(idEst[v]) : ''}</span>`).join('')}</div>${it._stock > enSt.length ? `<div class="hint">${it._stock - enSt.length} unidad(es) sin ID</div>` : ''}` : '';
   const lista = movs.filter(m => m.equipoId === id);
-  let s = 0; const saldos = lista.map(m => (s += (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0)));
+  let s = 0; const saldos = lista.map(m => (s += signo(m.tipo) * (Number(m.cantidad) || 0)));
   $('detKx').innerHTML = lista.length ? lista.map((m, i) => mvHTML(m, false, saldos[i])).reverse().join('') : '<p class="hint">Sin movimientos todavía.</p>';
 }
 $('detClose').addEventListener('click', closeDet);
 $('det').addEventListener('click', e => { if (e.target === $('det')) closeDet(); });
 $('detIn').addEventListener('click', () => openMovForm(detId, 'entrada'));
 $('detOut').addEventListener('click', () => openMovForm(detId, 'salida'));
+$('detCam').addEventListener('click', () => openMovForm(detId, 'cambio'));
 $('detEdit').addEventListener('click', () => { const it = byId(detId); if (it) openForm(it); });
 $('detDup').addEventListener('click', () => { const it = byId(detId); if (it) { closeDet(); openForm(null, it); } });
 $('detKx').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b) openMv(b.dataset.mv); });
@@ -423,11 +429,23 @@ document.addEventListener('keydown', e => {
   if (i === rows.length - 1) { if (e.target.value.trim()) udsAddRow(box, '', true); } else rows[i + 1].focus();
 });
 /* IDs que están en bodega: entradas suman, salidas restan */
-function idsEnStock(eqId) {
-  const set = new Set();
-  for (const m of movs) { if (m.equipoId !== eqId) continue; const ids = splitIds(m.ids); if (m.tipo === 'salida') ids.forEach(x => set.delete(x)); else ids.forEach(x => set.add(x)); }
-  return [...set];
+/* stock separado por estado (Operativo, Dañado…) y estado de cada ID */
+function desglose(eqId) {
+  const it = byId(eqId) || {}, base = it.estado || 'Operativo';
+  const b = {}, idEst = {};
+  const add = (e, n) => { e = e || base; b[e] = (b[e] || 0) + n; };
+  for (const m of movs) {
+    if (m.equipoId !== eqId) continue;
+    const ids = splitIds(m.ids), n = Number(m.cantidad) || 0, sinId = Math.max(0, n - ids.length);
+    if (m.tipo === 'salida') { ids.forEach(x => { add(idEst[x] || m.estado, -1); delete idEst[x]; }); add(m.estado, -sinId); }
+    else if (m.tipo === 'cambio') { ids.forEach(x => { add(idEst[x] || m.estadoDe, -1); add(m.estado, 1); idEst[x] = m.estado || base; }); add(m.estadoDe, -sinId); add(m.estado, sinId); }
+    else { ids.forEach(x => idEst[x] = m.estado || base); add(m.estado, n); }
+  }
+  Object.keys(b).forEach(k => { if (!b[k]) delete b[k]; });
+  return { b, idEst };
 }
+function idsEnStock(eqId) { return Object.keys(desglose(eqId).idEst); }
+const chipsEstado = (eqId) => { const { b } = desglose(eqId); return Object.keys(b).filter(k => b[k] > 0).map(k => `<span class="chip ${estCls(k)}">${esc(b[k])} ${esc(k)}</span>`).join(''); };
 function idsRepetidos(ids, exceptoEq) {
   const out = [];
   for (const it of items) { const st = new Set(idsEnStock(it.id)); for (const v of ids) if (st.has(v)) out.push(`${v} (ya está en «${it.nombre}»)`); }
@@ -486,7 +504,7 @@ $('nombre').addEventListener('input', () => { $('nombre').classList.remove('fill
 $('matchBox').addEventListener('click', e => {
   const b = e.target.closest('[data-sum]'); if (!b) return;
   const ids = udsGet($('fUds')), cant = ids.length || Math.max(1, parseInt($('cantidad').value, 10) || 1);
-  closeForm(); openMovForm(b.dataset.sum, 'entrada', cant, null, ids);
+  const est = $('fEstU').value; closeForm(); openMovForm(b.dataset.sum, 'entrada', cant, null, ids); estOpts($('mEst'), estados(), est);
 });
 function setPrev(src) {
   const p = $('prev'); let n;
@@ -499,7 +517,7 @@ function openForm(it, copyFrom) {
   construirCampos(!it);
   $('dTitle').textContent = it ? 'Editar equipo' : copyFrom ? 'Nuevo equipo (copia)' : 'Nuevo equipo';
   $('cantWrap').hidden = !!it; $('keepRow').hidden = !!it; $('matchBox').hidden = true;
-  $('fUds').hidden = !!it; if (!it) udsRender($('fUds'), []); delete $('fMsg').dataset.ok;
+  $('fUds').hidden = $('fEstUW').hidden = !!it; if (!it) { udsRender($('fUds'), []); estOpts($('fEstU'), estados(), 'Operativo'); } delete $('fMsg').dataset.ok;
   if (it) {
     $('nombre').value = it.nombre || '';
     for (const c of campos()) { setCampoVal(c, getVal(it, c.k)); const el = $('f_' + c.k); if (el) el.classList.remove('filled'); }
@@ -584,7 +602,7 @@ $('form').addEventListener('submit', async e => {
     nuevas.push({ opId: uid('op_'), t: now, kind: 'set', id, data, photo: photoBlob || null });
     const ids = udsGet($('fUds'));
     const cant = ids.length || Math.max(0, parseInt($('cantidad').value, 10) || 0);
-    if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), ids: ids.join('\n'), fecha: nowLocal().replace('T', ' ') } });
+    if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), ids: ids.join('\n'), estado: $('fEstU').value || 'Operativo', fecha: nowLocal().replace('T', ' ') } });
     const ult = Object.assign({}, data); if (Object.keys(extras).length) ult.extras = JSON.stringify(extras); LS.set('ultimo', ult);
   } else if (ops.find(o => o.kind === 'set' && o.id === editing.id)) {
     /* equipo que todavía no se sube: se corrige el mismo registro pendiente */
@@ -633,38 +651,50 @@ function openMovForm(eqId, tipo, cant, editM, ids) {
     if (!MOTIVOS[m.tipo].includes(m.motivo) && m.motivo) $('mMot').insertAdjacentHTML('afterbegin', `<option>${esc(m.motivo)}</option>`);
     $('mMot').value = m.motivo || ''; $('mCant').value = m.cantidad; $('mCon').value = m.contraparte || ''; $('mDes').value = m.destino || ''; $('mNotas').value = m.notas || '';
     $('mFecha').value = String(m.fecha || '').replace(' ', 'T').slice(0, 16);
+    if (m.estado) estOpts($('mEst'), estados(), m.estado); if (m.estadoDe) estOpts($('mEstDe'), estados(), m.estadoDe);
     $('mT').textContent = 'Editar movimiento · ' + (it.nombre || ''); $('firmaBox').hidden = true; $('mSave').textContent = 'Guardar cambios';
   }
   $('mov').hidden = false; document.body.style.overflow = 'hidden';
 }
+function estOpts(sel, lista, val) { sel.innerHTML = lista.map(e => `<option>${esc(e)}</option>`).join(''); if (val && !lista.includes(val)) sel.insertAdjacentHTML('beforeend', `<option>${esc(val)}</option>`); sel.value = val || lista[0] || ''; }
 function setTipo(t) {
   movTipo = t; const it = byId(movEq) || {};
-  $('mIn').setAttribute('aria-pressed', t === 'entrada'); $('mOut').setAttribute('aria-pressed', t === 'salida');
-  $('mT').textContent = (movEdit ? 'Editar movimiento · ' : t === 'entrada' ? 'Entrada · ' : 'Salida · ') + (it.nombre || '');
+  $('mIn').setAttribute('aria-pressed', t === 'entrada'); $('mOut').setAttribute('aria-pressed', t === 'salida'); $('mCam').setAttribute('aria-pressed', t === 'cambio');
+  $('mT').textContent = (movEdit ? 'Editar movimiento · ' : t === 'entrada' ? 'Entrada · ' : t === 'salida' ? 'Salida · ' : 'Cambiar estado · ') + (it.nombre || '');
+  const { b } = desglose(movEq), conStock = estados().filter(e => b[e] > 0).concat(Object.keys(b).filter(e => b[e] > 0 && !estados().includes(e)));
+  $('mEstDeW').hidden = t !== 'cambio';
+  $('mEstL').textContent = t === 'entrada' ? 'Estado de estas unidades' : t === 'salida' ? 'Estado de lo que sale' : 'Pasa a estado';
+  if (t === 'cambio') { estOpts($('mEstDe'), conStock.length ? conStock : estados(), conStock[0]); estOpts($('mEst'), estados(), estados().find(e => e !== $('mEstDe').value)); }
+  else estOpts($('mEst'), t === 'salida' && conStock.length ? conStock : estados(), t === 'salida' ? conStock[0] : 'Operativo');
+  $('mConW').hidden = $('mDesW').hidden = t === 'cambio';
   $('mMot').innerHTML = MOTIVOS[t].map(m => `<option>${esc(m)}</option>`).join('');
   $('mConL').textContent = t === 'entrada' ? 'Recibido de (persona o proveedor)' : 'Entregado a (quién recibe)';
   $('mDesL').textContent = t === 'entrada' ? 'Lugar donde se guarda' : 'Destino / proyecto';
   $('mStk').textContent = `Stock actual: ${it._stock ?? 0} ${it.unidad || 'unidades'}`;
-  const disp = (t === 'salida' && !movEdit) ? idsEnStock(movEq) : [];
+  const { idEst } = desglose(movEq);
+  const disp = ((t === 'salida' || t === 'cambio') && !movEdit) ? Object.keys(idEst) : [];
   $('mDisp').hidden = !disp.length; $('mUds').hidden = !!disp.length;
   if (disp.length) {
-    $('mDisp').innerHTML = `<div class="uh"><b>¿Cuáles salen?</b> <span class="hint">marca los ID · la cantidad se cuenta sola</span></div><div class="dl">${disp.map(v => `<label><input type="checkbox" value="${esc(v)}"> ${esc(v)}</label>`).join('')}</div><button type="button" id="mAll" style="min-height:36px;font-size:14px">Marcar todos</button>`;
+    $('mDisp').innerHTML = `<div class="uh"><b>${t === 'cambio' ? '¿Cuáles cambian de estado?' : '¿Cuáles salen?'}</b> <span class="hint">marca los ID · la cantidad se cuenta sola</span></div><div class="dl">${disp.map(v => `<label><input type="checkbox" value="${esc(v)}" data-est="${esc(idEst[v])}"> ${esc(v)}${idEst[v] !== 'Operativo' ? ` <small class="${estCls(idEst[v])}">${esc(idEst[v])}</small>` : ''}</label>`).join('')}</div><button type="button" id="mAll" style="min-height:36px;font-size:14px">Marcar todos</button>`;
     $('mCant').readOnly = false;
   } else udsCount($('mUds'));
-  $('mSave').textContent = t === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
+  $('mSave').textContent = t === 'entrada' ? 'Registrar entrada' : t === 'salida' ? 'Registrar salida' : 'Cambiar estado';
   motivoUI();
 }
 function motivoUI() {
+  if (movTipo === 'cambio' && !movEdit) { const dest = { 'Se dañó': 'Dañado', 'Reparado': 'Operativo', 'Enviado a reparación': 'En reparación' }[$('mMot').value]; if (dest && dest !== $('mEstDe').value) estOpts($('mEst'), estados(), dest); }
   if (movEdit) { $('firmaBox').hidden = true; $('mSave').textContent = 'Guardar cambios'; return; }
   const ent = $('mMot').value === 'Entrega definitiva';
   $('firmaBox').hidden = !ent;
   if (ent) { setTimeout(initFirma, 30); $('mSave').textContent = 'Registrar entrega y generar constancia'; }
-  else $('mSave').textContent = movTipo === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
+  else $('mSave').textContent = movTipo === 'entrada' ? 'Registrar entrada' : movTipo === 'salida' ? 'Registrar salida' : 'Cambiar estado';
 }
-$('mDisp').addEventListener('change', () => { const n = $('mDisp').querySelectorAll('input:checked').length; if (n) { $('mCant').value = n; $('mCant').readOnly = true; } else $('mCant').readOnly = false; });
+$('mDisp').addEventListener('change', () => { const ch = $('mDisp').querySelectorAll('input:checked'), n = ch.length;
+  if (n) { const e = ch[0].dataset.est; if (movTipo === 'cambio') { estOpts($('mEstDe'), [...new Set([e, ...estados()])], e); } else if (movTipo === 'salida') estOpts($('mEst'), [...new Set([e, ...estados()])], e); } if (n) { $('mCant').value = n; $('mCant').readOnly = true; } else $('mCant').readOnly = false; });
 $('mDisp').addEventListener('click', e => { if (e.target.id !== 'mAll') return; const cb = $('mDisp').querySelectorAll('input'); const todos = [...cb].every(c => c.checked); cb.forEach(c => c.checked = !todos); $('mDisp').dispatchEvent(new Event('change')); });
 $('mIn').addEventListener('click', () => setTipo('entrada'));
 $('mOut').addEventListener('click', () => setTipo('salida'));
+$('mCam').addEventListener('click', () => setTipo('cambio'));
 $('mMot').addEventListener('change', motivoUI);
 function closeMov() { $('mov').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; }
 $('mCancel').addEventListener('click', closeMov);
@@ -697,22 +727,25 @@ $('mForm').addEventListener('submit', async e => {
     const rep = idsRepetidos(ids);
     if (rep.length) { $('mMsg').textContent = 'Estos ID ya están en bodega: ' + rep.join(', ') + '. Toca de nuevo para registrar igual.'; $('mMsg').dataset.ok = '1'; return; }
   }
+  const est = $('mEst').value, estDe = movTipo === 'cambio' ? $('mEstDe').value : '';
+  if (movTipo === 'cambio' && est === estDe) { $('mMsg').textContent = 'Elige un estado distinto al actual.'; return; }
   if (movTipo === 'salida' && motivo === 'Entrega definitiva' && !con) { $('mMsg').textContent = 'Para la constancia escribe a quién se entrega.'; $('mCon').focus(); return; }
   if (movEdit) {
-    const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), ids: ids.join('\n') };
+    const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), ids: ids.join('\n'), estado: est, estadoDe: estDe };
     const data = {}; for (const k of Object.keys(nuevo)) if (String(nuevo[k]) !== String(m[k] ?? '')) data[k] = nuevo[k];
     const pend = ops.find(o => o.kind === 'mov' && o.id === m.id);
     if (pend) { Object.assign(pend.data, nuevo); await putOp(pend); render(); syncUI(); sync(); }
     else if (Object.keys(data).length) { await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data }); render(); syncUI(); sync(); }
     movEdit = null; closeMov(); return;
   }
-  if (movTipo === 'salida' && cant > it._stock && !$('mMsg').dataset.ok) { $('mMsg').textContent = `Solo hay ${it._stock} en stock. Toca de nuevo para registrar igual.`; $('mMsg').dataset.ok = '1'; return; }
+  { const { b } = desglose(it.id), origen = movTipo === 'cambio' ? estDe : est, hay = b[origen] || 0;
+    if ((movTipo === 'salida' || movTipo === 'cambio') && !ids.length && cant > hay && !$('mMsg').dataset.ok) { $('mMsg').textContent = `Solo hay ${hay} en estado «${origen}». Toca de nuevo para registrar igual.`; $('mMsg').dataset.ok = '1'; return; } }
   delete $('mMsg').dataset.ok;
   let firma = null;
   if (!$('firmaBox').hidden && firmaOk) firma = await new Promise(ok => $('firma').toBlob(ok, 'image/jpeg', 0.85));
   const id = uid('mv_');
   const op = { opId: uid('op_'), t: Date.now(), kind: 'mov', id, photo: firma, photoField: 'firmaId',
-    data: { equipoId: it.id, tipo: movTipo, motivo, cantidad: String(cant), ids: ids.join('\n'), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), fecha: ($('mFecha').value || nowLocal()).replace('T', ' '), firmaId: '' } };
+    data: { equipoId: it.id, tipo: movTipo, motivo, cantidad: String(cant), ids: ids.join('\n'), estado: est, estadoDe: estDe, contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), fecha: ($('mFecha').value || nowLocal()).replace('T', ' '), firmaId: '' } };
   await putOp(op);
   closeMov(); render(); syncUI(); sync();
   if (motivo === 'Entrega definitiva') openMv(id);
@@ -725,7 +758,7 @@ function openMv(id) {
   consMv = m; const it = byId(m.equipoId) || {};
   const sal = m.tipo === 'salida', ent = m.motivo === 'Entrega definitiva';
   const firmaSrc = m._firma || (m.firmaId ? foto(m.firmaId) : '');
-  $('cons').innerHTML = `<h2 id="consT">${ent ? 'Constancia de entrega' : sal ? 'Salida de equipo' : 'Entrada de equipo'}</h2>
+  $('cons').innerHTML = `<h2 id="consT">${ent ? 'Constancia de entrega' : sal ? 'Salida de equipo' : m.tipo === 'cambio' ? 'Cambio de estado' : 'Entrada de equipo'}</h2>
     <div style="font-size:13px;color:#555">N.º ${esc(String(m.id).replace(/^mv_/, '').toUpperCase())}</div>
     <dl class="kv">
       <dt>Fecha</dt><dd>${esc(fmtF(m.fecha))}</dd>
@@ -733,6 +766,7 @@ function openMv(id) {
       ${it.codigo || m.codigo ? `<dt>Código</dt><dd>${esc(it.codigo || m.codigo)}</dd>` : ''}
       ${it.serie ? `<dt>N.º de serie</dt><dd>${esc(it.serie)}</dd>` : ''}
       <dt>Cantidad</dt><dd><b>${esc(m.cantidad)}</b> ${esc(it.unidad || '')}</dd>
+      ${m.tipo === 'cambio' ? `<dt>Estado</dt><dd>${esc(m.estadoDe || '')} → ${esc(m.estado || '')}</dd>` : m.estado ? `<dt>Estado</dt><dd>${esc(m.estado)}</dd>` : ''}
       ${m.ids ? `<dt>ID de las unidades</dt><dd>${esc(splitIds(m.ids).join(', '))}</dd>` : ''}
       <dt>Motivo</dt><dd>${esc(m.motivo || (sal ? 'Salida' : 'Entrada'))}</dd>
       <dt>${sal ? 'Entregado por' : 'Recibido por'}</dt><dd>${esc(m.registradoPor || me)}</dd>
@@ -787,9 +821,9 @@ $('copyCsv').addEventListener('click', async () => {
   let txt;
   if (tab === 'eq') {
     const cs = campos().filter(c => c.show);
-    txt = [['Nombre','Stock','ID en bodega', ...cs.map(c => c.l)].join('\t'), ...items.map(i => [i.nombre, i._stock, idsEnStock(i.id).join(', '), ...cs.map(c => getVal(i, c.k))].map(clean).join('\t'))].join('\n');
+    txt = [['Nombre','Stock','Por estado','ID en bodega', ...cs.map(c => c.l)].join('\t'), ...items.map(i => [i.nombre, i._stock, Object.entries(desglose(i.id).b).filter(x => x[1] > 0).map(x => x[1] + ' ' + x[0]).join(', '), idsEnStock(i.id).join(', '), ...cs.map(c => getVal(i, c.k))].map(clean).join('\t'))].join('\n');
   } else {
-    const cols = [['fecha','Fecha'],['nombre','Equipo'],['tipo','Tipo'],['motivo','Motivo'],['cantidad','Cantidad'],['contraparte','Entregado a / Recibido de'],['destino','Destino'],['ids','ID'],['registradoPor','Registró'],['notas','Observaciones']];
+    const cols = [['fecha','Fecha'],['nombre','Equipo'],['tipo','Tipo'],['motivo','Motivo'],['cantidad','Cantidad'],['contraparte','Entregado a / Recibido de'],['destino','Destino'],['estado','Estado'],['ids','ID'],['registradoPor','Registró'],['notas','Observaciones']];
     txt = [cols.map(c => c[1]).join('\t'), ...movs.slice().reverse().map(m => cols.map(([k]) => clean(k === 'nombre' ? (m.nombre || (byId(m.equipoId) || {}).nombre) : m[k])).join('\t'))].join('\n');
   }
   try { await navigator.clipboard.writeText(txt); $('copyMsg').textContent = 'Copiado. Pega en Excel o Google Sheets.'; }

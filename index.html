@@ -130,6 +130,12 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 .firma{margin-top:12px}
 .firma canvas{width:100%;height:170px;border:2px dashed var(--line);border-radius:12px;background:#fff;touch-action:none;display:block}
 
+.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg button[aria-pressed=true].camb{background:light-dark(#fff1e0,#3a2408);border-color:var(--warn)}
+.camb{color:var(--warn)}
+.btn-cam{grid-column:1/-1;background:light-dark(#fff1e0,#3a2408);border-color:var(--warn);color:var(--warn)}
+.big select{font-size:18px;font-weight:700}
+.idchips span.e-rep,.idchips span.e-baja{border-color:currentColor}
 /* constancia */
 .cons{background:#fff;color:#111;border-radius:12px;padding:18px;border:1px solid #ddd}
 .cons h2{color:#0b4f6c}
@@ -243,7 +249,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div><b id="sMes">–</b>movimientos este mes</div>
       <div class="a"><b id="sCero">–</b>sin stock</div>
     </div>
-    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 11</div>
+    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 12</div>
     <div class="tabs" role="tablist">
       <button role="tab" id="tabEq" aria-selected="true">Equipos</button>
       <button role="tab" id="tabKx" aria-selected="false">Kardex</button>
@@ -260,7 +266,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
   <div class="wrap" id="toolsKx" hidden>
     <input id="kq" type="search" placeholder="Buscar equipo, persona, destino…" aria-label="Buscar en Kardex">
     <select id="kTipo" aria-label="Tipo de movimiento">
-      <option value="">Todos los movimientos</option><option value="entrada">Entradas</option><option value="salida">Salidas</option><option value="Entrega definitiva">Entregas definitivas</option><option value="Préstamo">Préstamos</option>
+      <option value="">Todos los movimientos</option><option value="entrada">Entradas</option><option value="salida">Salidas</option><option value="Entrega definitiva">Entregas definitivas</option><option value="Préstamo">Préstamos</option><option value="cambio">Cambios de estado</option>
     </select>
   </div>
 </div>
@@ -297,6 +303,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div class="f full big"><label for="nombre">Nombre del equipo *</label><input id="nombre" required maxlength="120" list="nomList" autocomplete="off"></div>
       <div class="full" id="matchBox" hidden></div>
       <div class="f big" id="cantWrap"><label for="cantidad">Cantidad</label><input id="cantidad" type="number" min="0" inputmode="numeric" value="1"></div>
+      <div class="f big" id="fEstUW"><label for="fEstU">Estado de estas unidades</label><select id="fEstU"></select></div>
       <div class="full uds" id="fUds" data-cant="cantidad"></div>
       <div id="altaFields" class="full grid" style="gap:10px"></div>
     </div>
@@ -336,6 +343,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
     <div class="dact">
       <button type="button" class="btn-in" id="detIn">＋ Entrada</button>
       <button type="button" class="btn-out" id="detOut">－ Salida</button>
+      <button type="button" class="btn-cam" id="detCam">⇄ Cambiar estado</button>
     </div>
     <div class="links"><button type="button" id="detEdit">Editar datos</button><button type="button" id="detDup">Duplicar</button></div>
     <div id="detIds"></div>
@@ -349,15 +357,17 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 <div class="ov" id="mov" hidden role="dialog" aria-modal="true" aria-labelledby="mT">
   <form class="dlg" id="mForm" novalidate>
     <h2 id="mT">Movimiento</h2>
-    <div class="seg"><button type="button" class="in" id="mIn" aria-pressed="true">＋ Entrada</button><button type="button" class="outc" id="mOut" aria-pressed="false">－ Salida</button></div>
+    <div class="seg seg3"><button type="button" class="in" id="mIn" aria-pressed="true">＋ Entrada</button><button type="button" class="outc" id="mOut" aria-pressed="false">－ Salida</button><button type="button" class="camb" id="mCam" aria-pressed="false">⇄ Estado</button></div>
     <div class="hint" id="mStk" style="margin-bottom:8px"></div>
     <div class="grid">
       <div class="f big"><label for="mCant">Cantidad *</label><input id="mCant" type="number" min="1" inputmode="numeric" value="1"></div>
       <div class="f"><label for="mMot">Motivo</label><select id="mMot"></select></div>
+      <div class="f" id="mEstDeW" hidden><label for="mEstDe">Estado actual</label><select id="mEstDe"></select></div>
+      <div class="f"><label for="mEst" id="mEstL">Estado</label><select id="mEst"></select></div>
       <div class="full uds" id="mUds" data-cant="mCant"></div>
       <div class="full disp" id="mDisp" hidden></div>
-      <div class="f"><label for="mCon" id="mConL">Recibido de</label><input id="mCon" list="dl_contraparte" autocomplete="off"></div>
-      <div class="f"><label for="mDes" id="mDesL">Lugar / proyecto</label><input id="mDes" list="dl_destino" autocomplete="off"></div>
+      <div class="f" id="mConW"><label for="mCon" id="mConL">Recibido de</label><input id="mCon" list="dl_contraparte" autocomplete="off"></div>
+      <div class="f" id="mDesW"><label for="mDes" id="mDesL">Lugar / proyecto</label><input id="mDes" list="dl_destino" autocomplete="off"></div>
       <div class="f"><label for="mFecha">Fecha y hora</label><input id="mFecha" type="datetime-local"></div>
       <div class="f full"><label for="mNotas">Observaciones</label><textarea id="mNotas"></textarea></div>
     </div>
@@ -411,7 +421,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
   <div class="cbar"><button type="button" id="camX">Cancelar</button><button type="button" id="shot" aria-label="Tomar foto"></button><button type="button" id="camFlip">Girar</button></div>
 </div>
 
-<script src="config.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="config.js?v=12"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

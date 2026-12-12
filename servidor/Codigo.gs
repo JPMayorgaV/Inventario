@@ -20,7 +20,7 @@ const T = {
   Equipos: ['id','codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable',
     'unidad','fecha','notas','fotoId','stock','extras','creadoEn','creadoPor','actualizadoEn','actualizadoPor','rev','eliminado','cantidad'],
   Movimientos: ['id','fecha','equipoId','codigo','nombre','tipo','motivo','cantidad','saldo','contraparte',
-    'destino','notas','firmaId','registradoPor','registradoEn','anulado','registradoDev','ids'],
+    'destino','notas','firmaId','registradoPor','registradoEn','anulado','registradoDev','ids','estado','estadoDe'],
   Dispositivos: ['deviceId','nombre','telefono','estado','solicitado','ultimoUso'],
   Config: ['clave','valor'],
   Historial: ['fecha','opId','persona','accion','equipoId','codigo','nombre','detalle']
@@ -230,7 +230,7 @@ function foto(req, dev) {
 
 function stockDe(mv, id) {
   return mv.rows.filter(m => m.equipoId === id && m.anulado !== 'SI')
-    .reduce((s, m) => s + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0), 0);
+    .reduce((s, m) => s + signo(m.tipo) * (Number(m.cantidad) || 0), 0);
 }
 
 /* Recalcula los saldos del Kardex de un equipo (después de editar o anular un movimiento) */
@@ -239,13 +239,14 @@ function recalcular(mv, eq, e) {
     .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn).localeCompare(String(b.registradoEn)));
   let s = 0;
   lista.forEach(m => {
-    if (m.anulado !== 'SI') s += (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0);
+    if (m.anulado !== 'SI') s += signo(m.tipo) * (Number(m.cantidad) || 0);
     const nuevo = m.anulado === 'SI' ? '' : String(s);
     if (String(m.saldo) !== nuevo) escribir(mv, m, { saldo: nuevo });
   });
   escribir(eq, e, { stock: String(s) });
 }
-const MOV_EDIT = ['fecha','tipo','motivo','cantidad','contraparte','destino','notas','anulado','ids'];
+const MOV_EDIT = ['fecha','tipo','motivo','cantidad','contraparte','destino','notas','anulado','ids','estado','estadoDe'];
+const signo = t => t === 'salida' ? -1 : t === 'cambio' ? 0 : 1;
 
 function push(req, dev) {
   const ops = Array.isArray(req.ops) ? req.ops.slice(0, 50) : [];
@@ -273,7 +274,7 @@ function push(req, dev) {
         MOV_EDIT.forEach(c => {
           if (!(c in data)) return;
           let v = limpio(data[c], c === 'notas' ? 1000 : c === 'ids' ? 8000 : 200);
-          if (c === 'tipo') v = v === 'salida' ? 'salida' : 'entrada';
+          if (c === 'tipo') v = ['salida','cambio'].indexOf(v) >= 0 ? v : 'entrada';
           if (c === 'cantidad') v = String(Math.abs(Number(v) || 0));
           if (c === 'anulado') v = v === 'SI' ? 'SI' : '';
           if (String(m[c] || '') !== v) { cambios.push(c + ': «' + (m[c] || '') + '» → «' + v + '»'); c2[c] = v; }
@@ -286,15 +287,15 @@ function push(req, dev) {
         const e = byId[data.equipoId];
         if (!e) { res.push({ opId: opId, ok: false, error: 'equipo no existe' }); continue; }
         const cant = Math.abs(Number(data.cantidad) || 0);
-        const tipo = data.tipo === 'salida' ? 'salida' : 'entrada';
-        const saldo = stockDe(mv, e.id) + (tipo === 'salida' ? -cant : cant);
+        const tipo = ['salida','cambio'].indexOf(data.tipo) >= 0 ? data.tipo : 'entrada';
+        const saldo = stockDe(mv, e.id) + signo(tipo) * cant;
         if (saldo < 0) aviso = 'Quedó stock negativo en «' + e.nombre + '» (' + saldo + '). Revisa el conteo.';
         agregar(mv, { id: id, fecha: limpio(data.fecha, 20) || ahora(), equipoId: e.id, codigo: e.codigo, nombre: e.nombre, tipo: tipo,
           motivo: limpio(data.motivo, 60), cantidad: String(cant), saldo: String(saldo), contraparte: limpio(data.contraparte, 120),
           destino: limpio(data.destino, 200), notas: limpio(data.notas, 1000), firmaId: limpio(data.firmaId, 100),
-          registradoPor: dev.nombre, registradoEn: ahora(), registradoDev: dev.deviceId, ids: limpio(data.ids, 8000) });
+          registradoPor: dev.nombre, registradoEn: ahora(), registradoDev: dev.deviceId, ids: limpio(data.ids, 8000), estado: limpio(data.estado, 60), estadoDe: limpio(data.estadoDe, 60) });
         escribir(eq, e, { stock: String(saldo) });
-        log(opId, tipo, e, (data.motivo || '') + ' ' + cant + (data.contraparte ? ' · ' + data.contraparte : ''));
+        log(opId, tipo === 'cambio' ? 'cambio de estado' : tipo, e, (data.motivo || '') + ' ' + cant + (tipo === 'cambio' ? ' · ' + (data.estadoDe || '') + ' → ' + (data.estado || '') : (data.estado ? ' · ' + data.estado : '')) + (data.contraparte ? ' · ' + data.contraparte : ''));
       } else if (op.kind === 'set' || (op.kind === 'update' && (!cur || cur.eliminado === 'SI'))) {
         const base = op.kind === 'set' ? {} : (op.full || {});
         const o = {};
