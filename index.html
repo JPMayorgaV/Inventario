@@ -166,6 +166,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 .dev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding:10px 0}
 .dev .b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .dev button{min-height:38px;font-size:14px;padding:0 10px}
+.dev .xdev{min-width:44px;font-size:16px;font-weight:800}
 
 #camV{position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column}
 #camV video{flex:1;width:100%;min-height:0;object-fit:cover}
@@ -223,7 +224,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div><b id="sMes">–</b>movimientos este mes</div>
       <div class="a"><b id="sCero">–</b>sin stock</div>
     </div>
-    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 7</div>
+    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 8</div>
     <div class="tabs" role="tablist">
       <button role="tab" id="tabEq" aria-selected="true">Equipos</button>
       <button role="tab" id="tabKx" aria-selected="false">Kardex</button>
@@ -376,7 +377,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 <div class="ov" id="adm" hidden role="dialog" aria-modal="true" aria-labelledby="admT">
   <div class="dlg">
     <div class="top"><h2 id="admT">Dispositivos</h2><button type="button" id="admClose">Cerrar</button></div>
-    <p class="hint" style="margin-top:0">Se aprueba una sola vez por teléfono. Compara el código que ve la persona en su pantalla. Bloquear quita el acceso al instante.</p>
+    <p class="hint" style="margin-top:0">Se aprueba una sola vez por teléfono. Compara el código que ve la persona en su pantalla. Bloquear quita el acceso al instante; ✕ elimina el dispositivo de la lista (si vuelve a pedir acceso, aparecerá como pendiente).</p>
     <div id="admMsg" class="hint"></div>
     <div id="admList"></div>
   </div>
@@ -387,7 +388,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
   <div class="cbar"><button type="button" id="camX">Cancelar</button><button type="button" id="shot" aria-label="Tomar foto"></button><button type="button" id="camFlip">Girar</button></div>
 </div>
 
-<script src="config.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="config.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

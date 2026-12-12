@@ -68,13 +68,23 @@ async function api(action, extra, ms) {
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, deviceId }, extra || {})), signal: ctl.signal, redirect: 'follow' });
     const j = await r.json();
-    if (!j.ok) { if (j.estado) setEstado(j.estado); throw { message: j.error || 'error', code: j.error }; }
+    if (!j.ok) {
+      if (j.error === 'desconocido' && action !== 'register') expulsar('');
+      else if (j.estado) { setEstado(j.estado); if (j.estado === 'bloqueado') expulsar('bloqueado'); }
+      throw { message: j.error || 'error', code: j.error };
+    }
     return j;
   } catch (e) {
     if (e && e.name === 'AbortError') throw { message: 'la conexión tardó demasiado' };
     if (e instanceof TypeError) throw { message: 'sin conexión' };
     throw e;
   } finally { clearTimeout(t); }
+}
+/* el administrador quitó o bloqueó este teléfono: se borra la copia local del inventario */
+function expulsar(nuevo) {
+  server = { items: [], movs: [], config: {} };
+  ['items','movs','config'].forEach(k => LS.set(k, k === 'config' ? {} : []));
+  estado = nuevo; guardarIdentidad(); route();
 }
 const okUser = () => estado === 'aprobado' || estado === 'admin';
 function setEstado(e) { if (e && e !== estado) { estado = e; guardarIdentidad(); route(); } }
@@ -193,7 +203,7 @@ function merge() {
     if (o.kind === 'delete') { map.delete(o.id); continue; }
     if (o.kind === 'movEdit') { const m = mv.find(x => x.id === o.id); if (m) Object.assign(m, o.data, { _pend: true }); continue; }
     if (o.kind === 'mov') {
-      const m = Object.assign({ id: o.id, registradoPor: me, _pend: true }, o.data);
+      const m = Object.assign({ id: o.id, registradoPor: me, registradoDev: deviceId, _pend: true }, o.data);
       if (o.photo) { if (!opUrls.has(o.opId)) opUrls.set(o.opId, URL.createObjectURL(o.photo)); m._firma = opUrls.get(o.opId); }
       mv.push(m); continue;
     }
@@ -638,7 +648,8 @@ function openMv(id) {
     </dl>
     ${firmaSrc ? `<div style="font-size:13px;color:#555">Firma de quien recibe</div><img class="sig" src="${esc(firmaSrc)}" alt="Firma" referrerpolicy="no-referrer">` : ent ? '<div style="font-size:13px;color:#555;margin-top:14px">Firma: ______________________</div>' : ''}`;
   $('consPend').textContent = m._pend ? '⏳ Guardada en el teléfono, se sube al sincronizar' : '';
-  $('consAdm').hidden = estado !== 'admin'; $('anuConf').hidden = true;
+  const propio = m._pend || (m.registradoDev ? m.registradoDev === deviceId : m.registradoPor === me);
+  $('consAdm').hidden = !(estado === 'admin' || propio); $('anuConf').hidden = true;
   $('consShare').textContent = ent ? 'Compartir constancia' : 'Compartir';
   $('consMsg').textContent = '';
   $('consOv').hidden = false; document.body.style.overflow = 'hidden';
@@ -769,6 +780,7 @@ function showDevices(list) {
     if (!mine && d.estado !== 'bloqueado') b.push(`<button class="del" data-t="${esc(d.deviceId)}" data-e="bloqueado">Bloquear</button>`);
     if (!mine && d.estado === 'aprobado') b.push(`<button data-t="${esc(d.deviceId)}" data-e="admin">Hacer admin</button>`);
     if (!mine && d.estado === 'admin') b.push(`<button data-t="${esc(d.deviceId)}" data-e="aprobado">Quitar admin</button>`);
+    if (!mine) b.push(`<button class="del xdev" data-x="${esc(d.deviceId)}" aria-label="Eliminar dispositivo de ${esc(d.nombre)}" title="Eliminar dispositivo">✕</button>`);
     return `<div class="dev"><div><b>${esc(d.nombre)}</b>${mine ? ' (este teléfono)' : ''}<br>
       <span class="hint">Código ${esc(d.corto)} · ${esc(d.telefono)} · ${esc(ESTXT[d.estado] || d.estado)}<br>Pidió: ${esc(fmtF(d.solicitado))}${d.ultimoUso ? ' · último uso: ' + esc(fmtF(d.ultimoUso)) : ''}</span></div>
       <div class="b">${b.join('')}</div></div>`;
@@ -777,6 +789,14 @@ function showDevices(list) {
 $('admBtn').addEventListener('click', () => { $('adm').hidden = false; loadDevices(); });
 $('admClose').addEventListener('click', () => $('adm').hidden = true);
 $('admList').addEventListener('click', async e => {
+  const x = e.target.closest('button[data-x]');
+  if (x) {
+    if (!x.dataset.ok) { x.dataset.ok = '1'; x.textContent = '¿Eliminar? Toca otra vez'; setTimeout(() => { if (x.isConnected) { delete x.dataset.ok; x.textContent = '✕'; } }, 4000); return; }
+    x.disabled = true;
+    try { const r = await api('removeDevice', { target: x.dataset.x }, 30000); showDevices(r.devices); $('admMsg').textContent = 'Dispositivo eliminado. Ya no puede ver ni registrar nada.'; }
+    catch (err) { $('admMsg').textContent = 'No se pudo eliminar: ' + err.message; x.disabled = false; }
+    return;
+  }
   const b = e.target.closest('button[data-t]'); if (!b) return;
   b.disabled = true;
   try { const r = await api('setDevice', { target: b.dataset.t, estado: b.dataset.e }, 30000); showDevices(r.devices); }

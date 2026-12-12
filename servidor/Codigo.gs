@@ -20,7 +20,7 @@ const T = {
   Equipos: ['id','codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable',
     'unidad','fecha','notas','fotoId','stock','extras','creadoEn','creadoPor','actualizadoEn','actualizadoPor','rev','eliminado','cantidad'],
   Movimientos: ['id','fecha','equipoId','codigo','nombre','tipo','motivo','cantidad','saldo','contraparte',
-    'destino','notas','firmaId','registradoPor','registradoEn','anulado'],
+    'destino','notas','firmaId','registradoPor','registradoEn','anulado','registradoDev'],
   Dispositivos: ['deviceId','nombre','telefono','estado','solicitado','ultimoUso'],
   Config: ['clave','valor'],
   Historial: ['fecha','opId','persona','accion','equipoId','codigo','nombre','detalle']
@@ -80,6 +80,7 @@ function doPost(e) {
     if (a === 'devices') return out({ ok: true, devices: dispositivos() });
     if (a === 'setDevice') return out(setDevice(req, dev));
     if (a === 'setConfig') return out(setConfig(req, dev));
+    if (a === 'removeDevice') return out(removeDevice(req, dev));
     return out({ ok: false, error: 'accion' });
   } catch (err) {
     return out({ ok: false, error: String(err && err.message || err) });
@@ -172,6 +173,20 @@ function setDevice(req, admin) {
   } finally { lock.releaseLock(); }
 }
 
+function removeDevice(req, admin) {
+  if (req.target === admin.deviceId) return { ok: false, error: 'No puedes eliminar tu propio dispositivo.' };
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const t = leer('Dispositivos');
+    const d = t.rows.find(x => x.deviceId === req.target);
+    if (d) {
+      t.sh.deleteRow(d._row);
+      agregar(leer('Historial'), { fecha: ahora(), opId: 'dev_' + Date.now(), persona: admin.nombre, accion: 'eliminar dispositivo', detalle: d.nombre + ' · ' + d.telefono });
+    }
+    return { ok: true, devices: dispositivos() };
+  } finally { lock.releaseLock(); }
+}
+
 /* ============ Config (campos) ============ */
 function config() {
   const o = {};
@@ -250,9 +265,10 @@ function push(req, dev) {
       let cur = byId[id], aviso = '';
 
       if (op.kind === 'movEdit') {
-        if (dev.estado !== 'admin') { res.push({ opId: opId, ok: false, error: 'solo el administrador puede editar movimientos' }); continue; }
         const m = mv.rows.find(x => x.id === id);
         if (!m) { res.push({ opId: opId, ok: false, error: 'movimiento no existe' }); continue; }
+        const propio = m.registradoDev ? m.registradoDev === dev.deviceId : m.registradoPor === dev.nombre;
+        if (dev.estado !== 'admin' && !propio) { res.push({ opId: opId, ok: false, error: 'solo puedes editar los movimientos que tú registraste' }); continue; }
         const c2 = {}, cambios = [];
         MOV_EDIT.forEach(c => {
           if (!(c in data)) return;
@@ -276,7 +292,7 @@ function push(req, dev) {
         agregar(mv, { id: id, fecha: limpio(data.fecha, 20) || ahora(), equipoId: e.id, codigo: e.codigo, nombre: e.nombre, tipo: tipo,
           motivo: limpio(data.motivo, 60), cantidad: String(cant), saldo: String(saldo), contraparte: limpio(data.contraparte, 120),
           destino: limpio(data.destino, 200), notas: limpio(data.notas, 1000), firmaId: limpio(data.firmaId, 100),
-          registradoPor: dev.nombre, registradoEn: ahora() });
+          registradoPor: dev.nombre, registradoEn: ahora(), registradoDev: dev.deviceId });
         escribir(eq, e, { stock: String(saldo) });
         log(opId, tipo, e, (data.motivo || '') + ' ' + cant + (data.contraparte ? ' · ' + data.contraparte : ''));
       } else if (op.kind === 'set' || (op.kind === 'update' && (!cur || cur.eliminado === 'SI'))) {
