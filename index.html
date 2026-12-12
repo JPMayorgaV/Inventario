@@ -110,6 +110,7 @@ details.more .grid{padding:6px 0 10px}
 .keep input{width:20px;height:20px;accent-color:var(--acc)}
 .keep button{min-height:36px;font-size:14px}
 
+#ov,#mov,#consOv{z-index:30}
 /* detalle */
 .dhead{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;align-items:center}
 .dhead img,.dhead .ph{width:120px;height:120px;border-radius:12px;object-fit:cover}
@@ -224,7 +225,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div><b id="sMes">–</b>movimientos este mes</div>
       <div class="a"><b id="sCero">–</b>sin stock</div>
     </div>
-    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 8</div>
+    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 9</div>
     <div class="tabs" role="tablist">
       <button role="tab" id="tabEq" aria-selected="true">Equipos</button>
       <button role="tab" id="tabKx" aria-selected="false">Kardex</button>
@@ -388,7 +389,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
   <div class="cbar"><button type="button" id="camX">Cancelar</button><button type="button" id="shot" aria-label="Tomar foto"></button><button type="button" id="camFlip">Girar</button></div>
 </div>
 
-<script src="config.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="config.js?v=9"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

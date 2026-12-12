@@ -18,7 +18,9 @@ const DEF_CAMPOS = [
 ].map(c => Object.assign({ show: true, alta: false, tipo: DEF_OPS[c.k] ? 'lista' : 'texto', ops: (DEF_OPS[c.k] || []).slice() }, c));
 const estCls = e => e==='Operativo'?'e-ok':e==='Prestado / en uso'?'e-uso':(e==='En reparación'||e==='Dañado')?'e-rep':'e-baja';
 const foto = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w600';
-const imgTag = (src, cls) => src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${cls ? `class="${cls}"` : ''} onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`;
+const imgTag = (src, cls) => src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${cls ? `class="${cls}"` : ''} onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',id:this.id,textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`;
+/* fotos livianas: suficientes para reconocer el equipo (~40–80 KB) */
+const FOTO_MAX = 800, FOTO_Q = 0.6;
 const pad = n => String(n).padStart(2, '0');
 const nowLocal = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fmtF = s => { const m = String(s || '').match(/^(\d{4})-(\d\d)-(\d\d)[ T]?(\d\d:\d\d)?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ' ' + m[4] : ''}` : String(s || ''); };
@@ -350,7 +352,7 @@ function closeDet() { $('det').hidden = true; detId = null; document.body.style.
 function showDet(id) {
   const it = byId(id); if (!it) { closeDet(); return; }
   const src = it._img || (it.fotoId ? foto(it.fotoId) : '');
-  const w = document.createElement('div'); w.innerHTML = imgTag(src); const el = w.firstElementChild; el.id = 'detImg'; $('detImg').replaceWith(el);
+  const w = document.createElement('div'); w.innerHTML = imgTag(src); const el = w.firstElementChild; el.id = 'detImg'; const old = $('detImg') || document.querySelector('.dhead > :first-child'); if (old) old.replaceWith(el);
   $('detT').textContent = it.nombre || 'Sin nombre';
   $('detSub').textContent = [it.marca, it.modelo].filter(Boolean).join(' · ');
   $('detStk').textContent = it._stock; $('detStk').style.color = it._stock <= 0 ? 'var(--bad)' : '';
@@ -457,10 +459,10 @@ async function shrink(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
-    const s = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const s = Math.min(1, FOTO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return await new Promise(ok => c.toBlob(b => ok(b || file), 'image/jpeg', 0.8));
+    return await new Promise(ok => c.toBlob(b => ok(b || file), 'image/jpeg', FOTO_Q));
   } catch { return file; } finally { URL.revokeObjectURL(url); }
 }
 function setPhoto(blob) { photoBlob = blob; if (photoUrl) URL.revokeObjectURL(photoUrl); photoUrl = URL.createObjectURL(blob); setPrev(photoUrl); }
@@ -485,10 +487,10 @@ $('camFlip').addEventListener('click', async () => { facing = facing === 'enviro
 $('camX').addEventListener('click', closeCam);
 $('shot').addEventListener('click', async () => {
   const v = $('vid'); if (!v.videoWidth) return;
-  const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+  const s = Math.min(1, FOTO_MAX / Math.max(v.videoWidth, v.videoHeight));
   const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', FOTO_Q));
   closeCam(); if (blob) setPhoto(blob);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && stream) closeCam(); });
