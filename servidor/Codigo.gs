@@ -1,58 +1,66 @@
 /**
- * Inventario de equipos — servidor en Google Sheets (Apps Script)
+ * Inventario de equipos (Kardex) — servidor en Google Sheets (Apps Script)
  *
- * Hojas que crea setup():
- *   Equipos       — un equipo por fila
- *   Dispositivos  — cada teléfono que pidió acceso (pendiente / aprobado / admin / bloqueado)
+ * Hojas:
+ *   Equipos       — un equipo por fila (el stock se calcula con los movimientos)
+ *   Movimientos   — Kardex: cada entrada y salida, con saldo, quién entrega/recibe y firma
+ *   Dispositivos  — teléfonos que pidieron acceso (pendiente / aprobado / admin / bloqueado)
+ *   Config        — orden y nombres de los campos (lo edita el administrador desde la app)
  *   Historial     — cada cambio, quién lo hizo y cuándo
  *
- * Cómo se evita perder datos cuando varios suben a la vez:
+ * Para no perder datos cuando varios suben a la vez:
  *   - Todas las escrituras pasan por un candado (LockService): se aplican una por una.
- *   - Cada cambio trae un opId único; si llega dos veces (reintento), se ignora la segunda.
+ *   - Cada cambio trae un opId único; si llega dos veces (reintento), se ignora.
  *   - En ediciones solo se escriben los campos que la persona cambió.
- *   - Las fotos se guardan con el opId como nombre: reintentar no crea duplicados.
- *   - Nada se borra de verdad: "eliminado" = SI, y queda en el Historial.
+ *   - Nada se borra de verdad: "eliminado" = SI, y todo queda en Historial.
+ * Las columnas se leen por su nombre: puedes reordenarlas en la hoja sin romper nada.
  */
 
-const COLS = ['id','codigo','nombre','marca','modelo','serie','categoria','estado','ubicacion',
-  'responsable','cantidad','fecha','notas','fotoId','creadoEn','creadoPor','actualizadoEn',
-  'actualizadoPor','rev','eliminado'];
-const EDITABLES = ['codigo','nombre','marca','modelo','serie','categoria','estado','ubicacion',
-  'responsable','cantidad','fecha','notas','fotoId'];
-const DCOLS = ['deviceId','nombre','telefono','estado','solicitado','ultimoUso'];
-const HCOLS = ['fecha','opId','persona','accion','equipoId','codigo','nombre','detalle'];
+const T = {
+  Equipos: ['id','codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable',
+    'unidad','fecha','notas','fotoId','stock','extras','creadoEn','creadoPor','actualizadoEn','actualizadoPor','rev','eliminado','cantidad'],
+  Movimientos: ['id','fecha','equipoId','codigo','nombre','tipo','motivo','cantidad','saldo','contraparte',
+    'destino','notas','firmaId','registradoPor','registradoEn','anulado'],
+  Dispositivos: ['deviceId','nombre','telefono','estado','solicitado','ultimoUso'],
+  Config: ['clave','valor'],
+  Historial: ['fecha','opId','persona','accion','equipoId','codigo','nombre','detalle']
+};
+const EDITABLES = ['codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable',
+  'unidad','fecha','notas','fotoId','extras'];
 const ESTADOS_DISP = ['pendiente','aprobado','admin','bloqueado'];
 
-/* ============ Ejecutar UNA vez desde el editor: setup ============ */
+/* ============ Ejecutar desde el editor: setup (se puede repetir sin perder datos) ============ */
 function setup() {
+  Object.keys(T).forEach(n => tabla(n));
+  const d = hoja('Dispositivos');
+  const col = head(d).indexOf('estado') + 1;
+  d.getRange(2, col, d.getMaxRows() - 1, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(ESTADOS_DISP, true).build());
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const mk = (name, cols) => {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-    sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@'); // todo como texto
-    return sh;
-  };
-  mk('Equipos', COLS);
-  const d = mk('Dispositivos', DCOLS);
-  mk('Historial', HCOLS);
-  const rule = SpreadsheetApp.newDataValidation().requireValueInList(ESTADOS_DISP, true).build();
-  d.getRange(2, DCOLS.indexOf('estado') + 1, d.getMaxRows() - 1, 1).setDataValidation(rule);
   const s1 = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
   if (s1 && ss.getSheets().length > 1 && s1.getLastRow() === 0) ss.deleteSheet(s1);
   const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('FOLDER_ID')) {
-    const f = DriveApp.createFolder('Inventario de equipos — fotos');
-    props.setProperty('FOLDER_ID', f.getId());
-  }
-  Logger.log('Listo. Ahora: Implementar > Nueva implementación > Aplicación web.');
+  if (!props.getProperty('FOLDER_ID')) props.setProperty('FOLDER_ID', DriveApp.createFolder('Inventario de equipos — fotos').getId());
+  migrarCantidades();
+  Logger.log('Listo.');
+}
+
+/* Equipos creados antes del Kardex: su "cantidad" pasa a ser una entrada inicial */
+function migrarCantidades() {
+  const eq = leer('Equipos'), mv = leer('Movimientos');
+  const con = new Set(mv.rows.map(m => m.equipoId));
+  eq.rows.forEach(e => {
+    if (!e.id || e.eliminado === 'SI' || con.has(e.id)) return;
+    const n = Number(e.cantidad) || 0;
+    if (n <= 0) return;
+    agregar(mv, { id: 'mv_mig_' + e.id, fecha: e.creadoEn || ahora(), equipoId: e.id, codigo: e.codigo, nombre: e.nombre,
+      tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(n), saldo: String(n), registradoPor: e.creadoPor || '', registradoEn: ahora() });
+    escribir(eq, e, { stock: String(n) });
+  });
 }
 
 /* ============ Entrada ============ */
-function doGet() {
-  return out({ ok: true, app: 'inventario', hora: ahora() });
-}
+function doGet() { return out({ ok: true, app: 'inventario', version: 2, hora: ahora() }); }
 
 function doPost(e) {
   let req;
@@ -65,85 +73,131 @@ function doPost(e) {
     if (a === 'status') return out({ ok: true, estado: dev.estado, nombre: dev.nombre });
     if (dev.estado !== 'aprobado' && dev.estado !== 'admin') return out({ ok: false, error: 'no_autorizado', estado: dev.estado });
     touch(dev);
-    if (a === 'list') return out({ ok: true, estado: dev.estado, items: listar() });
+    if (a === 'list') return out(Object.assign({ ok: true, estado: dev.estado }, todo()));
     if (a === 'photo') return out(foto(req, dev));
     if (a === 'push') return out(push(req, dev));
     if (dev.estado !== 'admin') return out({ ok: false, error: 'solo_admin' });
     if (a === 'devices') return out({ ok: true, devices: dispositivos() });
     if (a === 'setDevice') return out(setDevice(req, dev));
+    if (a === 'setConfig') return out(setConfig(req, dev));
     return out({ ok: false, error: 'accion' });
   } catch (err) {
     return out({ ok: false, error: String(err && err.message || err) });
   }
 }
 
-/* ============ Dispositivos ============ */
+/* ============ Hojas por nombre de columna ============ */
 function hoja(n) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n); }
-function ahora() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss'); }
-function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function limpio(v, n) { return String(v == null ? '' : v).replace(/^=/, "'=").slice(0, n || 500); }
-
-function filas(sh, cols) {
+function head(sh) { const c = sh.getLastColumn(); return c ? sh.getRange(1, 1, 1, c).getValues()[0].map(String) : []; }
+function tabla(n) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(n);
+  if (!sh) { sh = ss.insertSheet(n); sh.setFrozenRows(1); }
+  const h = head(sh);
+  const falta = T[n].filter(c => h.indexOf(c) < 0);
+  if (falta.length) {
+    sh.getRange(1, h.length + 1, 1, falta.length).setValues([falta]).setFontWeight('bold');
+    sh.getRange(1, h.length + 1, sh.getMaxRows(), falta.length).setNumberFormat('@');
+  }
+  return sh;
+}
+function leer(n) {
+  const sh = tabla(n);
   const v = sh.getDataRange().getValues();
-  const r = [];
+  const h = v[0].map(String);
+  const tz = Session.getScriptTimeZone();
+  const rows = [];
   for (let i = 1; i < v.length; i++) {
     const o = { _row: i + 1 };
-    cols.forEach((c, j) => o[c] = v[i][j] instanceof Date
-      ? Utilities.formatDate(v[i][j], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v[i][j]));
-    r.push(o);
+    h.forEach((c, j) => { if (c) o[c] = v[i][j] instanceof Date ? Utilities.formatDate(v[i][j], tz, 'yyyy-MM-dd HH:mm') : String(v[i][j]); });
+    rows.push(o);
   }
-  return r;
+  return { sh: sh, h: h, rows: rows };
 }
+function fila(t, o) { return t.h.map(c => o[c] == null ? '' : o[c]); }
+function agregar(t, o) {
+  const r = t.sh.getLastRow() + 1;
+  t.sh.getRange(r, 1, 1, t.h.length).setNumberFormat('@').setValues([fila(t, o)]);
+  o._row = r; t.rows.push(o); return o;
+}
+function escribir(t, o, cambios) {
+  Object.assign(o, cambios || {});
+  t.sh.getRange(o._row, 1, 1, t.h.length).setValues([fila(t, o)]);
+}
+function sinRow(o) { const c = Object.assign({}, o); delete c._row; return c; }
 
+function ahora() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss'); }
+function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function limpio(v, n) { return String(v == null ? '' : v).replace(/^=/, "'=").slice(0, n || 2000); }
+
+/* ============ Dispositivos ============ */
 function auth(id) {
   if (!id || String(id).length < 20) return null;
-  return filas(hoja('Dispositivos'), DCOLS).find(d => d.deviceId === id) || null;
+  return leer('Dispositivos').rows.find(d => d.deviceId === id) || null;
 }
-
 function touch(dev) {
   const sh = hoja('Dispositivos');
-  sh.getRange(dev._row, DCOLS.indexOf('ultimoUso') + 1).setValue(ahora());
+  sh.getRange(dev._row, head(sh).indexOf('ultimoUso') + 1).setValue(ahora());
 }
-
 function register(req) {
   const id = String(req.deviceId || '');
   const nombre = limpio(req.nombre, 60).trim();
   if (id.length < 20 || !nombre) return { ok: false, error: 'datos' };
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    const sh = hoja('Dispositivos');
-    const ya = filas(sh, DCOLS).find(d => d.deviceId === id);
+    const t = leer('Dispositivos');
+    const ya = t.rows.find(d => d.deviceId === id);
     if (ya) return { ok: true, estado: ya.estado, nombre: ya.nombre };
-    const primero = sh.getLastRow() < 2; // el primer teléfono registrado es el administrador
-    const estado = primero ? 'admin' : 'pendiente';
-    sh.appendRow([id, nombre, limpio(req.telefono, 80), estado, ahora(), '']);
+    const estado = t.rows.filter(d => d.deviceId).length === 0 ? 'admin' : 'pendiente'; // el primer teléfono es el administrador
+    agregar(t, { deviceId: id, nombre: nombre, telefono: limpio(req.telefono, 80), estado: estado, solicitado: ahora() });
     return { ok: true, estado: estado, nombre: nombre };
   } finally { lock.releaseLock(); }
 }
-
 function dispositivos() {
-  return filas(hoja('Dispositivos'), DCOLS).map(d => ({
+  return leer('Dispositivos').rows.filter(d => d.deviceId).map(d => ({
     deviceId: d.deviceId, corto: d.deviceId.slice(0, 6).toUpperCase(), nombre: d.nombre,
     telefono: d.telefono, estado: d.estado, solicitado: d.solicitado, ultimoUso: d.ultimoUso
   }));
 }
-
 function setDevice(req, admin) {
   if (ESTADOS_DISP.indexOf(req.estado) < 0) return { ok: false, error: 'estado' };
   if (req.target === admin.deviceId && req.estado !== 'admin') return { ok: false, error: 'No puedes quitarte el acceso de administrador a ti mismo.' };
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    const sh = hoja('Dispositivos');
-    const d = filas(sh, DCOLS).find(x => x.deviceId === req.target);
+    const t = leer('Dispositivos');
+    const d = t.rows.find(x => x.deviceId === req.target);
     if (!d) return { ok: false, error: 'no existe' };
-    sh.getRange(d._row, DCOLS.indexOf('estado') + 1).setValue(req.estado);
+    escribir(t, d, { estado: req.estado });
     return { ok: true, devices: dispositivos() };
   } finally { lock.releaseLock(); }
 }
 
-/* ============ Equipos ============ */
-function listar() {
-  return filas(hoja('Equipos'), COLS).filter(r => r.id).map(r => { delete r._row; return r; });
+/* ============ Config (campos) ============ */
+function config() {
+  const o = {};
+  leer('Config').rows.forEach(r => { if (r.clave) { try { o[r.clave] = JSON.parse(r.valor); } catch (e) { o[r.clave] = r.valor; } } });
+  return o;
+}
+function setConfig(req, dev) {
+  if (!req.clave || req.valor == null) return { ok: false, error: 'datos' };
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const t = leer('Config');
+    const v = JSON.stringify(req.valor).slice(0, 40000);
+    const r = t.rows.find(x => x.clave === req.clave);
+    if (r) escribir(t, r, { valor: v }); else agregar(t, { clave: req.clave, valor: v });
+    agregar(leer('Historial'), { fecha: ahora(), opId: 'cfg_' + Date.now(), persona: dev.nombre, accion: 'configurar', detalle: req.clave });
+    return { ok: true, config: config() };
+  } finally { lock.releaseLock(); }
+}
+
+/* ============ Datos ============ */
+function todo() {
+  return {
+    items: leer('Equipos').rows.filter(r => r.id).map(sinRow),
+    movs: leer('Movimientos').rows.filter(r => r.id).map(sinRow),
+    config: config()
+  };
 }
 
 function foto(req, dev) {
@@ -152,12 +206,16 @@ function foto(req, dev) {
   const folder = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID'));
   const nombre = opId + '.jpg';
   const ex = folder.getFilesByName(nombre);
-  if (ex.hasNext()) return { ok: true, fotoId: ex.next().getId() }; // reintento: ya estaba
-  const blob = Utilities.newBlob(Utilities.base64Decode(req.data), 'image/jpeg', nombre);
-  const f = folder.createFile(blob);
+  if (ex.hasNext()) return { ok: true, fotoId: ex.next().getId() };
+  const f = folder.createFile(Utilities.newBlob(Utilities.base64Decode(req.data), 'image/jpeg', nombre));
   f.setDescription('Subida por ' + dev.nombre + ' — ' + ahora());
-  try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { /* dominio que no permite enlaces públicos */ }
+  try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { }
   return { ok: true, fotoId: f.getId() };
+}
+
+function stockDe(mv, id) {
+  return mv.rows.filter(m => m.equipoId === id && m.anulado !== 'SI')
+    .reduce((s, m) => s + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0), 0);
 }
 
 function push(req, dev) {
@@ -165,60 +223,60 @@ function push(req, dev) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   const res = [];
   try {
-    const sh = hoja('Equipos'), hh = hoja('Historial');
-    const hechos = new Set(hh.getLastRow() > 1 ? hh.getRange(2, 2, hh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : []);
-    const rows = filas(sh, COLS);
-    const byId = {}; rows.forEach(r => byId[r.id] = r);
-    const hist = [];
+    const eq = leer('Equipos'), mv = leer('Movimientos'), hi = leer('Historial');
+    const hechos = new Set(hi.rows.map(r => r.opId));
+    const byId = {}; eq.rows.forEach(r => byId[r.id] = r);
+    const log = (opId, acc, e, det) => agregar(hi, { fecha: ahora(), opId: opId, persona: dev.nombre, accion: acc, equipoId: e ? e.id : '', codigo: e ? e.codigo : '', nombre: e ? e.nombre : '', detalle: String(det || '').slice(0, 1000) });
     for (const op of ops) {
       const opId = String(op.opId || '');
       if (!opId) { res.push({ opId: opId, ok: false, error: 'sin opId' }); continue; }
       if (hechos.has(opId)) { res.push({ opId: opId, ok: true, repetido: true }); continue; }
       const id = String(op.id || '').replace(/[^\w-]/g, '');
       const data = op.data || {};
-      const cur = byId[id];
-      let aviso = '';
-      if (op.kind === 'set' || (op.kind === 'update' && (!cur || cur.eliminado === 'SI'))) {
+      let cur = byId[id], aviso = '';
+
+      if (op.kind === 'mov') {
+        const e = byId[data.equipoId];
+        if (!e) { res.push({ opId: opId, ok: false, error: 'equipo no existe' }); continue; }
+        const cant = Math.abs(Number(data.cantidad) || 0);
+        const tipo = data.tipo === 'salida' ? 'salida' : 'entrada';
+        const saldo = stockDe(mv, e.id) + (tipo === 'salida' ? -cant : cant);
+        if (saldo < 0) aviso = 'Quedó stock negativo en «' + e.nombre + '» (' + saldo + '). Revisa el conteo.';
+        agregar(mv, { id: id, fecha: limpio(data.fecha, 20) || ahora(), equipoId: e.id, codigo: e.codigo, nombre: e.nombre, tipo: tipo,
+          motivo: limpio(data.motivo, 60), cantidad: String(cant), saldo: String(saldo), contraparte: limpio(data.contraparte, 120),
+          destino: limpio(data.destino, 200), notas: limpio(data.notas, 1000), firmaId: limpio(data.firmaId, 100),
+          registradoPor: dev.nombre, registradoEn: ahora() });
+        escribir(eq, e, { stock: String(saldo) });
+        log(opId, tipo, e, (data.motivo || '') + ' ' + cant + (data.contraparte ? ' · ' + data.contraparte : ''));
+      } else if (op.kind === 'set' || (op.kind === 'update' && (!cur || cur.eliminado === 'SI'))) {
         const base = op.kind === 'set' ? {} : (op.full || {});
         const o = {};
-        COLS.forEach(c => o[c] = '');
         EDITABLES.forEach(c => { if (base[c] != null) o[c] = limpio(base[c]); if (data[c] != null) o[c] = limpio(data[c]); });
-        o.id = id; o.creadoEn = cur ? cur.creadoEn : ahora(); o.creadoPor = cur ? cur.creadoPor : dev.nombre;
-        o.actualizadoEn = ahora(); o.actualizadoPor = dev.nombre; o.rev = String((Number(cur && cur.rev) || 0) + 1); o.eliminado = '';
-        if (cur) { sh.getRange(cur._row, 1, 1, COLS.length).setValues([COLS.map(c => o[c])]); aviso = 'Restaurado: alguien lo había eliminado mientras se editaba.'; }
-        else { sh.appendRow(COLS.map(c => o[c])); o._row = sh.getLastRow(); }
-        byId[id] = Object.assign({ _row: cur ? cur._row : sh.getLastRow() }, o);
-        hist.push([ahora(), opId, dev.nombre, cur ? 'restaurar' : 'crear', id, o.codigo, o.nombre, aviso]);
+        Object.assign(o, { id: id, actualizadoEn: ahora(), actualizadoPor: dev.nombre, rev: String((Number(cur && cur.rev) || 0) + 1), eliminado: '' });
+        if (cur) { escribir(eq, cur, o); aviso = 'Restaurado: alguien lo había eliminado mientras se editaba.'; }
+        else { o.creadoEn = ahora(); o.creadoPor = dev.nombre; o.stock = '0'; cur = agregar(eq, o); byId[id] = cur; }
+        log(opId, aviso ? 'restaurar' : 'crear', cur, aviso);
       } else if (op.kind === 'update') {
-        const prev = op.prev || {};
-        const choque = [];
-        const cambios = [];
+        const prev = op.prev || {}, choque = [], cambios = [];
+        const c2 = {};
         EDITABLES.forEach(c => {
           if (!(c in data)) return;
           const nuevo = limpio(data[c]);
-          if (c in prev && String(cur[c]) !== String(prev[c] == null ? '' : prev[c]) && String(cur[c]) !== nuevo) choque.push(c);
-          if (String(cur[c]) !== nuevo) { cambios.push(c + ': «' + cur[c] + '» → «' + nuevo + '»'); cur[c] = nuevo; }
+          if (c in prev && String(cur[c] || '') !== String(prev[c] == null ? '' : prev[c]) && String(cur[c] || '') !== nuevo) choque.push(c);
+          if (String(cur[c] || '') !== nuevo) { cambios.push(c + ': «' + (cur[c] || '') + '» → «' + nuevo + '»'); c2[c] = nuevo; }
         });
-        cur.actualizadoEn = ahora(); cur.actualizadoPor = dev.nombre; cur.rev = String((Number(cur.rev) || 0) + 1);
-        sh.getRange(cur._row, 1, 1, COLS.length).setValues([COLS.map(c => cur[c])]);
+        Object.assign(c2, { actualizadoEn: ahora(), actualizadoPor: dev.nombre, rev: String((Number(cur.rev) || 0) + 1) });
+        escribir(eq, cur, c2);
         if (choque.length) aviso = 'Otra persona también había cambiado: ' + choque.join(', ') + '. Quedó tu versión.';
-        hist.push([ahora(), opId, dev.nombre, 'editar', id, cur.codigo, cur.nombre, (cambios.join('; ') + (aviso ? ' | ' + aviso : '')).slice(0, 1000)]);
+        log(opId, 'editar', cur, cambios.join('; ') + (aviso ? ' | ' + aviso : ''));
       } else if (op.kind === 'delete') {
-        if (cur && cur.eliminado !== 'SI') {
-          cur.eliminado = 'SI'; cur.actualizadoEn = ahora(); cur.actualizadoPor = dev.nombre; cur.rev = String((Number(cur.rev) || 0) + 1);
-          sh.getRange(cur._row, 1, 1, COLS.length).setValues([COLS.map(c => cur[c])]);
-          hist.push([ahora(), opId, dev.nombre, 'eliminar', id, cur.codigo, cur.nombre, '']);
-        } else {
-          hist.push([ahora(), opId, dev.nombre, 'eliminar', id, '', '', 'ya no existía']);
-        }
+        if (cur && cur.eliminado !== 'SI') { escribir(eq, cur, { eliminado: 'SI', actualizadoEn: ahora(), actualizadoPor: dev.nombre }); log(opId, 'eliminar', cur, ''); }
+        else log(opId, 'eliminar', null, 'ya no existía');
       } else { res.push({ opId: opId, ok: false, error: 'tipo' }); continue; }
       hechos.add(opId);
       res.push({ opId: opId, ok: true, aviso: aviso });
     }
-    if (hist.length) {
-      hh.getRange(hh.getLastRow() + 1, 1, hist.length, HCOLS.length).setNumberFormat('@').setValues(hist);
-    }
     SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
-  return { ok: true, results: res, items: listar() };
+  return Object.assign({ ok: true, results: res }, todo());
 }

@@ -1,38 +1,62 @@
-/* Inventario de equipos — app instalable, funciona sin señal */
+/* Inventario de equipos — Kardex instalable, funciona sin señal */
 (() => {
 'use strict';
 const API = (window.INVENTARIO_API || '').trim();
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ESTADOS = ['Operativo','Prestado / en uso','En reparación','Dañado','Dado de baja'];
-const CATS = ['Cámaras trampa','GPS','Radios','Baterías y paneles solares','Trampas','Herramientas','Campamento','Computación','Óptica (binoculares)','Vehículos y motores','Seguridad','Otro'];
-const F = ['codigo','nombre','marca','modelo','serie','categoria','estado','ubicacion','responsable','cantidad','fecha','notas'];
+const MOTIVOS = {
+  entrada: ['Ingreso adicional','Compra','Donación','Encontrado / recuperado','Devolución de préstamo','Ajuste de inventario'],
+  salida: ['Préstamo','Entrega definitiva','Uso / consumo','Baja (daño o pérdida)','Ajuste de inventario']
+};
+const DEF_CAMPOS = [
+  { k: 'categoria', l: 'Categoría' }, { k: 'marca', l: 'Marca' }, { k: 'modelo', l: 'Modelo' },
+  { k: 'serie', l: 'Números de serie (uno por línea)' }, { k: 'codigo', l: 'Código de inventario' },
+  { k: 'estado', l: 'Estado' }, { k: 'ubicacion', l: 'Ubicación' }, { k: 'responsable', l: 'Responsable' },
+  { k: 'unidad', l: 'Unidad (unidades, cajas, rollos…)' }, { k: 'fecha', l: 'Fecha de adquisición' }, { k: 'notas', l: 'Notas' }
+].map(c => Object.assign({ show: true, alta: false }, c));
 const estCls = e => e==='Operativo'?'e-ok':e==='Prestado / en uso'?'e-uso':(e==='En reparación'||e==='Dañado')?'e-rep':'e-baja';
 const foto = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w600';
+const imgTag = (src, cls) => src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${cls ? `class="${cls}"` : ''} onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`;
+const pad = n => String(n).padStart(2, '0');
+const nowLocal = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtF = s => { const m = String(s || '').match(/^(\d{4})-(\d\d)-(\d\d)[ T]?(\d\d:\d\d)?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ' ' + m[4] : ''}` : String(s || ''); };
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /* ---------- almacenamiento local ---------- */
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('inv.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('inv.' + k, JSON.stringify(v)); } catch {} }
 };
-let deviceId = LS.get('deviceId', '');
-if (!deviceId) {
-  deviceId = (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('')).replace(/-/g,'');
-  LS.set('deviceId', deviceId);
-}
-const codigoCorto = deviceId.slice(0, 6).toUpperCase();
-let me = LS.get('nombre', '');
-let estado = LS.get('estado', '');           // '', pendiente, aprobado, admin, bloqueado
-let server = LS.get('items', []);            // última copia del inventario (para ver sin señal)
-let items = [], ops = [];
-const opUrls = new Map();
-
 let idb = null, memOnly = false;
-function openIdb() { return new Promise(ok => { try { const r = indexedDB.open('inventario', 1); r.onupgradeneeded = () => r.result.createObjectStore('ops', { keyPath: 'opId' }); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch { ok(null); } }); }
-function tx(mode, fn) { return new Promise((ok, ko) => { if (!idb) { ok(); return; } try { const t = idb.transaction('ops', mode); const r = fn(t.objectStore('ops')); t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); } catch (e) { ko(e); } }); }
-async function loadOps() { idb = await openIdb(); if (!idb) { memOnly = true; return; } try { ops = ((await tx('readonly', s => s.getAll())) || []).sort((a, b) => a.t - b.t); } catch { memOnly = true; } }
-async function putOp(op) { const i = ops.findIndex(o => o.opId === op.opId); if (i < 0) ops.push(op); else ops[i] = op; if (!memOnly) { try { await tx('readwrite', s => s.put(op)); } catch { memOnly = true; } } }
-async function dropOp(id) { ops = ops.filter(o => o.opId !== id); const u = opUrls.get(id); if (u) { URL.revokeObjectURL(u); opUrls.delete(id); } if (!memOnly) { try { await tx('readwrite', s => s.delete(id)); } catch {} } }
+function openIdb() { return new Promise(ok => { try { const r = indexedDB.open('inventario', 2); r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('ops')) d.createObjectStore('ops', { keyPath: 'opId' }); if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch { ok(null); } }); }
+function tx(store, mode, fn) { return new Promise((ok, ko) => { if (!idb) { ok(); return; } try { const t = idb.transaction(store, mode); const r = fn(t.objectStore(store)); t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); } catch (e) { ko(e); } }); }
+const cookie = k => (document.cookie.match('(?:^|; )' + k + '=([^;]*)') || [])[1] || '';
+
+/* Identidad del teléfono: se guarda en 3 lugares para que la aprobación sea de una sola vez */
+let deviceId = '', me = '', estado = '';
+async function cargarIdentidad() {
+  const meta = {};
+  try { const v = await tx('meta', 'readonly', s => s.get('ident')); if (v) Object.assign(meta, v); } catch {}
+  deviceId = LS.get('deviceId', '') || meta.deviceId || decodeURIComponent(cookie('invdev'));
+  me = LS.get('nombre', '') || meta.nombre || '';
+  estado = LS.get('estado', '') || meta.estado || '';
+  if (!deviceId) deviceId = (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')).replace(/-/g, '');
+  guardarIdentidad();
+}
+function guardarIdentidad() {
+  LS.set('deviceId', deviceId); LS.set('nombre', me); LS.set('estado', estado);
+  try { document.cookie = 'invdev=' + encodeURIComponent(deviceId) + ';max-age=315360000;path=/;SameSite=Lax;Secure'; } catch {}
+  tx('meta', 'readwrite', s => s.put({ deviceId, nombre: me, estado }, 'ident')).catch(() => {});
+}
+const corto = () => deviceId.slice(0, 6).toUpperCase();
+
+let server = { items: LS.get('items', []), movs: LS.get('movs', []), config: LS.get('config', {}) };
+let items = [], movs = [], ops = [];
+const opUrls = new Map();
+async function loadOps() { if (!idb) { memOnly = true; return; } try { ops = ((await tx('ops', 'readonly', s => s.getAll())) || []).sort((a, b) => a.t - b.t); } catch { memOnly = true; } }
+async function putOp(op) { const i = ops.findIndex(o => o.opId === op.opId); if (i < 0) ops.push(op); else ops[i] = op; if (!memOnly) { try { await tx('ops', 'readwrite', s => s.put(op)); } catch { memOnly = true; } } }
+async function dropOp(id) { ops = ops.filter(o => o.opId !== id); const u = opUrls.get(id); if (u) { URL.revokeObjectURL(u); opUrls.delete(id); } if (!memOnly) { try { await tx('ops', 'readwrite', s => s.delete(id)); } catch {} } }
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -51,69 +75,98 @@ async function api(action, extra, ms) {
     throw e;
   } finally { clearTimeout(t); }
 }
-function setEstado(e) { if (e && e !== estado) { estado = e; LS.set('estado', e); route(); } }
+const okUser = () => estado === 'aprobado' || estado === 'admin';
+function setEstado(e) { if (e && e !== estado) { estado = e; guardarIdentidad(); route(); } }
+function recibir(r) {
+  if (r.items) { server.items = r.items; LS.set('items', r.items); }
+  if (r.movs) { server.movs = r.movs; LS.set('movs', r.movs); }
+  if (r.config) { server.config = r.config; LS.set('config', r.config); }
+}
 
 /* ---------- pantalla de acceso ---------- */
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-let skipInstall = LS.get('skipInstall', false);
 let pollT = null;
-
 function route() {
-  const ok = estado === 'aprobado' || estado === 'admin';
+  const ok = okUser();
   $('gate').hidden = ok; $('app').hidden = !ok;
   ['gInstall','gNew','gWait','gBlock','gConfig'].forEach(k => $(k).hidden = true);
   clearInterval(pollT);
-  if (ok) { $('admBtn').hidden = estado !== 'admin'; $('who').textContent = 'Registrando como ' + me + (estado === 'admin' ? ' · administrador' : ''); render(); syncUI(); return; }
+  if (ok) { $('admBtn').hidden = $('cfgBtn').hidden = estado !== 'admin'; $('who').textContent = 'Registrando como ' + me + (estado === 'admin' ? ' · administrador' : ''); render(); syncUI(); return; }
   if (!API) { $('gConfig').hidden = false; return; }
   if (estado === 'bloqueado') { $('gBlock').hidden = false; return; }
-  if (estado === 'pendiente') {
-    $('gWait').hidden = false; $('gWho').textContent = me; $('gCode').textContent = codigoCorto;
-    pollT = setInterval(check, 20000); return;
-  }
-  if (isIOS && !standalone && !skipInstall) { $('gInstall').hidden = false; return; }
+  if (estado === 'pendiente') { $('gWait').hidden = false; $('gWho').textContent = me; $('gCode').textContent = corto(); pollT = setInterval(check, 20000); return; }
+  if (isIOS && !standalone && !LS.get('skipInstall', false)) { $('gInstall').hidden = false; return; }
   $('gNew').hidden = false; $('gName').value = me;
 }
-$('gSkip').addEventListener('click', () => { skipInstall = true; LS.set('skipInstall', true); route(); });
+$('gSkip').addEventListener('click', () => { LS.set('skipInstall', true); route(); });
 $('gNew').addEventListener('submit', async e => {
   e.preventDefault();
   const n = $('gName').value.trim().replace(/\s+/g, ' ');
   if (n.length < 3) { $('gErr').textContent = 'Escribe tu nombre completo.'; return; }
   $('gSend').disabled = true; $('gErr').textContent = '';
   try {
-    const tel = (navigator.userAgentData && navigator.userAgentData.platform) || (isIOS ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Otro');
+    const tel = isIOS ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Otro';
     const r = await api('register', { nombre: n, telefono: tel + (standalone ? ' (app)' : ' (navegador)') });
-    me = r.nombre; LS.set('nombre', me); setEstado(r.estado); route();
-    if (estado === 'aprobado' || estado === 'admin') refresh();
+    me = r.nombre; estado = r.estado; guardarIdentidad(); route();
+    if (okUser()) refresh();
   } catch (err) { $('gErr').textContent = 'No se pudo enviar: ' + err.message + '. Necesitas señal para registrarte.'; }
   finally { $('gSend').disabled = false; }
 });
 async function check() {
   $('gWErr').textContent = '';
-  try { const r = await api('status', {}, 20000); if (r.nombre) { me = r.nombre; LS.set('nombre', me); } setEstado(r.estado); if (estado === 'aprobado' || estado === 'admin') refresh(); }
-  catch (err) { if (err.code === 'desconocido') { setEstado(''); LS.set('estado', ''); estado = ''; route(); } else $('gWErr').textContent = 'No se pudo revisar: ' + err.message; }
+  try { const r = await api('status', {}, 20000); if (r.nombre) me = r.nombre; estado = r.estado; guardarIdentidad(); route(); if (okUser()) refresh(); }
+  catch (err) { if (err.code === 'desconocido') { estado = ''; guardarIdentidad(); route(); } else $('gWErr').textContent = 'No se pudo revisar: ' + err.message; }
 }
 $('gCheck').addEventListener('click', check);
 $('gRecheck').addEventListener('click', check);
-
-/* Instalar en Android */
 let installEvt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('a2hs').hidden = false; $('gA2hs').hidden = false; });
 async function doInstall() { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; $('a2hs').hidden = true; $('gA2hs').hidden = true; }
 $('a2hs').addEventListener('click', doInstall); $('gA2hs').addEventListener('click', doInstall);
 
+/* ---------- campos configurables ---------- */
+function campos() {
+  const cfg = Array.isArray(server.config.campos) ? server.config.campos : [];
+  const out = [], seen = new Set();
+  for (const c of cfg) { if (!c || !c.k || seen.has(c.k)) continue; seen.add(c.k); const d = DEF_CAMPOS.find(x => x.k === c.k) || {}; out.push(Object.assign({}, d, c)); }
+  for (const d of DEF_CAMPOS) if (!seen.has(d.k)) out.push(Object.assign({}, d));
+  return out;
+}
+const esExtra = k => k.startsWith('x_');
+function getVal(it, k) { if (!it) return ''; if (esExtra(k)) { try { return (JSON.parse(it.extras || '{}') || {})[k] || ''; } catch { return ''; } } return it[k] ?? ''; }
+function campoHTML(c) {
+  const id = 'f_' + c.k, lab = `<label for="${id}">${esc(c.l)}</label>`;
+  let inp;
+  if (c.k === 'estado') inp = `<select id="${id}">${ESTADOS.map(e => `<option>${esc(e)}</option>`).join('')}</select>`;
+  else if (c.k === 'fecha') inp = `<input id="${id}" type="date">`;
+  else if (c.k === 'serie' || c.k === 'notas') inp = `<textarea id="${id}"></textarea>`;
+  else inp = `<input id="${id}" ${['categoria','marca','modelo','ubicacion','responsable','unidad'].includes(c.k) ? `list="dl_${c.k}"` : ''} autocomplete="off">`;
+  return `<div class="f ${c.k === 'serie' || c.k === 'notas' ? 'full' : ''}">${lab}${inp}</div>`;
+}
+
 /* ---------- unir servidor + pendientes ---------- */
 function merge() {
-  const map = new Map(server.filter(i => i.eliminado !== 'SI').map(i => [i.id, Object.assign({}, i)]));
+  const map = new Map(server.items.filter(i => i.eliminado !== 'SI').map(i => [i.id, Object.assign({}, i)]));
+  const mv = server.movs.filter(m => m.anulado !== 'SI').map(m => Object.assign({}, m));
   for (const o of ops) {
     if (o.kind === 'delete') { map.delete(o.id); continue; }
+    if (o.kind === 'mov') {
+      const m = Object.assign({ id: o.id, registradoPor: me, _pend: true }, o.data);
+      if (o.photo) { if (!opUrls.has(o.opId)) opUrls.set(o.opId, URL.createObjectURL(o.photo)); m._firma = opUrls.get(o.opId); }
+      mv.push(m); continue;
+    }
     const base = map.get(o.id) || Object.assign({ id: o.id }, o.full || {});
     Object.assign(base, o.data, { _pend: true });
     if (o.photo) { if (!opUrls.has(o.opId)) opUrls.set(o.opId, URL.createObjectURL(o.photo)); base._img = opUrls.get(o.opId); }
     map.set(o.id, base);
   }
-  items = [...map.values()];
+  movs = mv.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn || '').localeCompare(String(b.registradoEn || '')));
+  const st = {}, hay = new Set();
+  for (const m of movs) { hay.add(m.equipoId); st[m.equipoId] = (st[m.equipoId] || 0) + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0); }
+  items = [...map.values()].map(i => Object.assign(i, { _stock: hay.has(i.id) ? st[i.id] : (Number(i.cantidad) || 0) }));
 }
+const byId = id => items.find(i => i.id === id);
 
 /* ---------- sincronización ---------- */
 let syncing = false, lastErr = '', online = navigator.onLine !== false, justSynced = false;
@@ -124,7 +177,7 @@ function syncUI() {
   else if (n && syncing) { t = `Subiendo ${n} cambio${n>1?'s':''}…`; c = 'busy'; }
   else if (n && lastErr) { t = `${n} cambio${n>1?'s':''} pendiente${n>1?'s':''}. No se pudo subir (${lastErr}). Se reintenta solo; tus datos siguen guardados en el teléfono.`; c = 'bad'; }
   else if (n) { t = `${n} cambio${n>1?'s':''} pendiente${n>1?'s':''} de subir.`; c = 'busy'; }
-  else if (!online) { t = 'Sin señal · estás viendo la última copia guardada. Puedes seguir agregando.'; c = 'off'; }
+  else if (!online) { t = 'Sin señal · estás viendo la última copia guardada. Puedes seguir registrando.'; c = 'off'; }
   else if (justSynced) { t = 'Todo sincronizado ✓'; c = 'okk'; }
   if (n && memOnly) t += ' Este navegador no guarda en el teléfono: no cierres la app hasta que suba.';
   s.hidden = !t; s.className = c; $('syncTxt').textContent = t; $('syncNow').hidden = !n;
@@ -134,29 +187,25 @@ addEventListener('offline', () => { online = false; syncUI(); });
 $('syncNow').addEventListener('click', () => { online = navigator.onLine !== false; sync(); });
 setInterval(() => { if (ops.length) sync(); else if (!document.hidden) refresh(true); }, 45000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ops.length ? sync() : refresh(true); } });
-
 function toBase64(blob) { return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ko; r.readAsDataURL(blob); }); }
 
 async function sync() {
-  if (syncing || !ops.length || !API) return;
-  if (!(estado === 'aprobado' || estado === 'admin')) return;
+  if (syncing || !ops.length || !API || !okUser()) return;
   syncing = true; lastErr = ''; syncUI();
   const avisos = [];
   try {
-    // 1) fotos, una por una (cada una con nombre único: reintentar no duplica)
     for (const op of [...ops]) {
-      if (op.photo && !op.data.fotoId) {
+      const fld = op.photoField || 'fotoId';
+      if (op.photo && !op.data[fld]) {
         const r = await api('photo', { opId: op.opId, data: await toBase64(op.photo) }, 90000);
-        op.data.fotoId = r.fotoId; op.photo = null; await putOp(op);
+        op.data[fld] = r.fotoId; op.photo = null; await putOp(op);
       }
     }
-    // 2) cambios en tandas; el servidor los aplica en orden y bajo candado
     while (ops.length) {
       const lote = ops.slice(0, 20).map(o => ({ opId: o.opId, kind: o.kind, id: o.id, data: o.data, prev: o.prev, full: o.full }));
       const r = await api('push', { ops: lote }, 90000);
       for (const x of r.results || []) { if (x.ok) { await dropOp(x.opId); if (x.aviso) avisos.push(x.aviso); } else { lastErr = x.error; } }
-      if (r.items) { server = r.items; LS.set('items', server); }
-      merge(); render(); syncUI();
+      recibir(r); render(); syncUI();
       if (lastErr) break;
     }
     if (!lastErr) { justSynced = true; setTimeout(() => { justSynced = false; syncUI(); }, 5000); }
@@ -164,114 +213,193 @@ async function sync() {
   finally { syncing = false; syncUI(); if (avisos.length) note(avisos.join(' ')); }
 }
 async function refresh(quiet) {
-  if (!API || syncing || !(estado === 'aprobado' || estado === 'admin')) return;
-  try { const r = await api('list', {}, 30000); server = r.items || []; LS.set('items', server); LS.set('sincro', Date.now()); setEstado(r.estado); merge(); render(); online = true; if (!quiet) { justSynced = true; syncUI(); setTimeout(() => { justSynced = false; syncUI(); }, 4000); } }
+  if (!API || syncing || !okUser()) return;
+  try { const r = await api('list', {}, 30000); recibir(r); setEstado(r.estado); render(); online = true; if (!quiet) { justSynced = true; syncUI(); setTimeout(() => { justSynced = false; syncUI(); }, 4000); } }
   catch (err) { if (!quiet) { lastErr = ops.length ? err.message : ''; syncUI(); } }
   if (ops.length) sync();
 }
 let nt; function note(t) { const m = $('msg'); m.textContent = t; m.className = 'err'; clearTimeout(nt); nt = setTimeout(() => { m.className = ''; m.textContent = ''; }, 15000); }
 
-/* ---------- lista ---------- */
+/* ---------- pestañas y listas ---------- */
+let tab = 'eq';
+function setTab(t) {
+  tab = t; $('tabEq').setAttribute('aria-selected', t === 'eq'); $('tabKx').setAttribute('aria-selected', t === 'kx');
+  $('toolsEq').hidden = $('list').hidden = t !== 'eq'; $('toolsKx').hidden = $('klist').hidden = t !== 'kx';
+  render();
+}
+$('tabEq').addEventListener('click', () => setTab('eq')); $('tabKx').addEventListener('click', () => setTab('kx'));
 function opts(sel, vals, label) { const cur = sel.value; sel.innerHTML = `<option value="">${esc(label)}</option>` + vals.map(v => `<option>${esc(v)}</option>`).join(''); sel.value = vals.includes(cur) ? cur : ''; }
-const uniq = k => [...new Set(items.map(i => String(i[k] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-$('fEst').innerHTML = '<option value="">Todos los estados</option>' + ESTADOS.map(e => `<option>${esc(e)}</option>`).join('');
-$('estado').innerHTML = ESTADOS.map(e => `<option>${esc(e)}</option>`).join('');
+const uniq = (arr, k) => [...new Set(arr.map(i => String(i[k] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+const dl = (id, vals) => { const e = $(id); if (e) e.innerHTML = vals.map(v => `<option value="${esc(v)}">`).join(''); };
 
 function render() {
   merge();
-  const q = $('q').value.trim().toLowerCase(), c = $('fCat').value, e = $('fEst').value, u = $('fUbi').value;
-  opts($('fCat'), uniq('categoria'), 'Todas las categorías');
-  opts($('fUbi'), uniq('ubicacion'), 'Todas las ubicaciones');
-  $('catList').innerHTML = [...new Set([...CATS, ...uniq('categoria')])].map(v => `<option value="${esc(v)}">`).join('');
-  $('ubiList').innerHTML = uniq('ubicacion').map(v => `<option value="${esc(v)}">`).join('');
-  $('nomList').innerHTML = uniq('nombre').map(v => `<option value="${esc(v)}">`).join('');
-  $('marList').innerHTML = uniq('marca').map(v => `<option value="${esc(v)}">`).join('');
-  $('modList').innerHTML = uniq('modelo').map(v => `<option value="${esc(v)}">`).join('');
-  $('resList').innerHTML = uniq('responsable').map(v => `<option value="${esc(v)}">`).join('');
-  const qty = i => Number(i.cantidad) || 1, sum = f => items.filter(f).reduce((a, i) => a + qty(i), 0);
-  $('sTot').textContent = sum(() => true);
-  $('sOk').textContent = sum(i => i.estado === 'Operativo');
-  $('sUso').textContent = sum(i => i.estado === 'Prestado / en uso');
-  $('sRep').textContent = sum(i => i.estado === 'En reparación' || i.estado === 'Dañado');
+  opts($('fCat'), uniq(items, 'categoria'), 'Todas las categorías');
+  opts($('fUbi'), uniq(items, 'ubicacion'), 'Todas las ubicaciones');
+  dl('nomList', uniq(items, 'nombre'));
+  ['categoria','marca','modelo','ubicacion','responsable','unidad'].forEach(k => dl('dl_' + k, uniq(items, k)));
+  dl('dl_contraparte', uniq(movs, 'contraparte')); dl('dl_destino', uniq(movs, 'destino'));
+  const mes = nowLocal().slice(0, 7);
+  $('sTot').textContent = items.length;
+  $('sUni').textContent = items.reduce((a, i) => a + Math.max(0, i._stock), 0);
+  $('sMes').textContent = movs.filter(m => String(m.fecha).slice(0, 7) === mes).length;
+  $('sCero').textContent = items.filter(i => i._stock <= 0).length;
+  if (tab === 'eq') renderEq(); else renderKx();
+  if (!$('det').hidden && detId) showDet(detId);
+}
+function renderEq() {
+  const q = norm($('q').value), c = $('fCat').value, u = $('fUbi').value;
   const codes = {}; for (const i of items) { const k = String(i.codigo || '').trim().toUpperCase(); if (k) codes[k] = (codes[k] || 0) + 1; }
-  const vis = items.filter(i => (!c || i.categoria === c) && (!e || i.estado === e) && (!u || i.ubicacion === u) &&
-    (!q || [i.nombre, i.marca, i.modelo, i.codigo, i.serie, i.responsable, i.ubicacion, i.notas].join(' ').toLowerCase().includes(q)))
-    .sort((a, b) => String(a.codigo || '').localeCompare(String(b.codigo || ''), 'es', { numeric: true }) || String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es'));
-  if (!items.length) { $('list').innerHTML = `<div class="empty"><h3 style="margin-bottom:6px">Aún no hay equipos</h3>Pulsa «Agregar equipo» y toma una foto.</div>`; return; }
+  const vis = items.filter(i => (!c || i.categoria === c) && (!u || i.ubicacion === u) &&
+    (!q || norm([i.nombre, i.marca, i.modelo, i.codigo, i.serie, i.responsable, i.ubicacion, i.notas, i.extras].join(' ')).includes(q)))
+    .sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es') || String(a.codigo || '').localeCompare(String(b.codigo || ''), 'es', { numeric: true }));
+  if (!items.length) { $('list').innerHTML = `<div class="empty"><h3 style="margin-bottom:6px">Aún no hay equipos</h3>Pulsa «Agregar equipo»: solo nombre y cantidad.</div>`; return; }
   if (!vis.length) { $('list').innerHTML = `<div class="empty">Ningún equipo coincide con la búsqueda.</div>`; return; }
   $('list').innerHTML = vis.map(i => {
-    const src = i._img || (i.fotoId ? foto(i.fotoId) : '');
     const dup = i.codigo && codes[String(i.codigo).trim().toUpperCase()] > 1;
     return `<button class="it" data-id="${esc(i.id)}">
-      ${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`}
+      ${imgTag(i._img || (i.fotoId ? foto(i.fotoId) : ''))}
       <span><h3>${esc(i.nombre || 'Sin nombre')}</h3>
       <span class="sub">${esc([i.marca, i.modelo].filter(Boolean).join(' · ') || i.categoria || '')}</span>
       <span class="meta">
         ${i._pend ? `<span class="chip pend">⏳ por subir</span>` : ''}
-        <span class="chip ${estCls(i.estado)}">${esc(i.estado || '—')}</span>
+        ${i.estado ? `<span class="chip ${estCls(i.estado)}">${esc(i.estado)}</span>` : ''}
         ${i.codigo ? `<span class="chip ${dup ? 'dup' : ''}">${esc(i.codigo)}${dup ? ' · repetido' : ''}</span>` : ''}
-        ${qty(i) > 1 ? `<span class="chip">×${esc(i.cantidad)}</span>` : ''}
         ${i.ubicacion ? `<span class="chip">📍 ${esc(i.ubicacion)}</span>` : ''}
-        ${i.responsable ? `<span class="chip">👤 ${esc(i.responsable)}</span>` : ''}
-      </span></span></button>`;
+      </span></span>
+      <span class="stk ${i._stock <= 0 ? 'cero' : ''}"><b>${esc(i._stock)}</b>${esc(i.unidad || 'en stock')}</span></button>`;
   }).join('');
 }
-['q','fCat','fEst','fUbi'].forEach(k => $(k).addEventListener(k === 'q' ? 'input' : 'change', render));
+function mvHTML(m, conNombre, saldo) {
+  const sal = m.tipo === 'salida';
+  const titulo = (sal ? '－ ' : '＋ ') + (m.motivo || (sal ? 'Salida' : 'Entrada'));
+  const quien = m.contraparte ? (sal ? 'Para: ' : 'De: ') + m.contraparte : '';
+  return `<button class="mv" data-mv="${esc(m.id)}">
+    <span><span class="t ${sal ? 'outc' : 'in'}">${esc(titulo)}</span>${m._pend ? ' <span class="chip pend">⏳</span>' : ''}${m.motivo === 'Entrega definitiva' ? ' <span class="chip">📄 constancia</span>' : ''}
+      ${conNombre ? `<span class="sub" style="color:var(--ink);font-weight:600">${esc(m.nombre || (byId(m.equipoId) || {}).nombre || '')}</span>` : ''}
+      <span class="sub">${esc([fmtF(m.fecha), quien, m.destino].filter(Boolean).join(' · '))}</span>
+      <span class="sub">Registró: ${esc(m.registradoPor || '—')}</span></span>
+    <span class="q ${sal ? 'outc' : 'in'}">${sal ? '−' : '+'}${esc(m.cantidad)}${saldo != null ? `<small>saldo ${esc(saldo)}</small>` : ''}</span></button>`;
+}
+function renderKx() {
+  const q = norm($('kq').value), t = $('kTipo').value;
+  const vis = movs.filter(m => (!t || m.tipo === t || m.motivo === t) &&
+    (!q || norm([m.nombre, (byId(m.equipoId) || {}).nombre, m.contraparte, m.destino, m.notas, m.registradoPor, m.motivo].join(' ')).includes(q))).slice().reverse();
+  $('klist').innerHTML = vis.length ? vis.map(m => mvHTML(m, true)).join('') : `<div class="empty">No hay movimientos${q || t ? ' con ese filtro' : ' todavía'}.</div>`;
+}
+['q','fCat','fUbi','kq','kTipo'].forEach(k => $(k).addEventListener(k === 'q' || k === 'kq' ? 'input' : 'change', render));
+$('list').addEventListener('click', e => { const b = e.target.closest('.it'); if (b) openDet(b.dataset.id); });
+$('klist').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b) openMv(b.dataset.mv); });
 
-/* Código con iniciales de quien registra: dos personas sin señal no generan el mismo */
+/* ---------- detalle del equipo ---------- */
+let detId = null;
+function openDet(id) { detId = id; showDet(id); $('det').hidden = false; document.body.style.overflow = 'hidden'; }
+function closeDet() { $('det').hidden = true; detId = null; document.body.style.overflow = ''; }
+function showDet(id) {
+  const it = byId(id); if (!it) { closeDet(); return; }
+  const src = it._img || (it.fotoId ? foto(it.fotoId) : '');
+  const w = document.createElement('div'); w.innerHTML = imgTag(src); const el = w.firstElementChild; el.id = 'detImg'; $('detImg').replaceWith(el);
+  $('detT').textContent = it.nombre || 'Sin nombre';
+  $('detSub').textContent = [it.marca, it.modelo].filter(Boolean).join(' · ');
+  $('detStk').textContent = it._stock; $('detStk').style.color = it._stock <= 0 ? 'var(--bad)' : '';
+  $('detUni').textContent = (it.unidad || 'unidades') + ' en stock';
+  $('detChips').innerHTML = [it._pend ? '<span class="chip pend">⏳ por subir</span>' : '', it.estado ? `<span class="chip ${estCls(it.estado)}">${esc(it.estado)}</span>` : '', it.codigo ? `<span class="chip">${esc(it.codigo)}</span>` : ''].join('');
+  $('detKv').innerHTML = campos().filter(c => c.show && !['estado','codigo','marca','modelo'].includes(c.k)).map(c => { const v = getVal(it, c.k); return v ? `<dt>${esc(c.l)}</dt><dd>${esc(c.k === 'fecha' ? fmtF(v) : v)}</dd>` : ''; }).join('') +
+    (it.creadoPor ? `<dt>Registrado por</dt><dd>${esc(it.creadoPor)} · ${esc(fmtF(it.creadoEn))}</dd>` : '');
+  const lista = movs.filter(m => m.equipoId === id);
+  let s = 0; const saldos = lista.map(m => (s += (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0)));
+  $('detKx').innerHTML = lista.length ? lista.map((m, i) => mvHTML(m, false, saldos[i])).reverse().join('') : '<p class="hint">Sin movimientos todavía.</p>';
+}
+$('detClose').addEventListener('click', closeDet);
+$('det').addEventListener('click', e => { if (e.target === $('det')) closeDet(); });
+$('detIn').addEventListener('click', () => openMovForm(detId, 'entrada'));
+$('detOut').addEventListener('click', () => openMovForm(detId, 'salida'));
+$('detEdit').addEventListener('click', () => { const it = byId(detId); if (it) openForm(it); });
+$('detDup').addEventListener('click', () => { const it = byId(detId); if (it) { closeDet(); openForm(null, it); } });
+$('detKx').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b) openMv(b.dataset.mv); });
+
+/* ---------- formulario de equipo ---------- */
+let editing = null, photoBlob = null, photoUrl = null;
 function nextCode() {
-  const ini = (me || '').normalize('NFD').replace(/[^A-Za-z\s]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const ini = norm(me).replace(/[^a-z\s]/g, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   const pre = 'EQ-' + (ini ? ini + '-' : '');
   let max = 0; for (const i of items) { const s = String(i.codigo || ''); const m = s.match(/(\d+)$/); if (s.startsWith(pre) && m) max = Math.max(max, +m[1]); }
   return pre + String(max + 1).padStart(3, '0');
 }
-
-/* ---------- formulario ---------- */
-let editing = null, photoBlob = null, photoUrl = null;
+function construirCampos(nuevo) {
+  const cs = campos().filter(c => c.show);
+  const alta = nuevo ? cs.filter(c => c.alta) : [];
+  const resto = nuevo ? cs.filter(c => !c.alta) : cs;
+  $('altaFields').innerHTML = alta.map(campoHTML).join('');
+  $('altaFields').hidden = !alta.length;
+  $('moreFields').innerHTML = resto.map(campoHTML).join('');
+  $('moreSum').textContent = nuevo ? 'Más datos (opcional): serie, marca, ubicación…' : 'Datos del equipo';
+  $('moreBox').open = !nuevo;
+  cs.forEach(c => { const el = $('f_' + c.k); if (el) el.addEventListener('input', () => el.classList.remove('filled')); });
+  ['marca','modelo'].forEach(k => { const el = $('f_' + k); if (el) el.addEventListener('input', updLink); });
+}
+const KEEP_NO = ['codigo','serie','fotoId'];
+$('keep').checked = LS.get('keep', false);
+$('keep').addEventListener('change', () => { LS.set('keep', $('keep').checked); if (!editing) fillNew($('keep').checked ? LS.get('ultimo', null) : null); });
+function fillNew(src) {
+  $('nombre').value = ''; $('nombre').classList.remove('filled'); $('cantidad').value = 1;
+  for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; el.value = ''; el.classList.remove('filled'); }
+  if ($('f_estado')) $('f_estado').value = 'Operativo';
+  if ($('f_codigo')) $('f_codigo').value = nextCode();
+  if (src) {
+    if (src.nombre) { $('nombre').value = src.nombre; $('nombre').classList.add('filled'); }
+    for (const c of campos()) { if (KEEP_NO.includes(c.k)) continue; const el = $('f_' + c.k), v = getVal(src, c.k); if (el && v) { el.value = v; el.classList.add('filled'); } }
+  }
+  updLink(); showMatches();
+}
+$('clearF').addEventListener('click', () => { if (!editing) { fillNew(null); $('nombre').focus(); } });
 function updLink() {
-  const t = [$('marca').value, $('modelo').value, $('nombre').value].map(s => s.trim()).filter(Boolean).join(' ');
+  const t = [$('f_marca') && $('f_marca').value, $('f_modelo') && $('f_modelo').value, $('nombre').value].map(s => String(s || '').trim()).filter(Boolean).join(' ');
   $('gLink').href = 'https://www.google.com/search?q=' + encodeURIComponent(t || 'equipo');
 }
-['nombre','marca','modelo'].forEach(k => $(k).addEventListener('input', updLink));
+function showMatches() {
+  const box = $('matchBox'); const q = norm($('nombre').value);
+  if (editing || q.length < 3) { box.hidden = true; return; }
+  const ms = items.filter(i => { const n = norm(i.nombre); return n === q || n.includes(q) || q.includes(n); }).slice(0, 4);
+  if (!ms.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="match"><span class="hint">¿Ya existe? Toca para <b>sumar</b> la cantidad a ese equipo en vez de crear uno nuevo:</span>` +
+    ms.map(i => `<button type="button" data-sum="${esc(i.id)}">＋ Sumar a «${esc(i.nombre)}»${i.marca || i.modelo ? ' · ' + esc([i.marca, i.modelo].filter(Boolean).join(' ')) : ''} — stock ${esc(i._stock)}</button>`).join('') + `</div>`;
+}
+$('nombre').addEventListener('input', () => { $('nombre').classList.remove('filled'); updLink(); showMatches(); });
+$('matchBox').addEventListener('click', e => {
+  const b = e.target.closest('[data-sum]'); if (!b) return;
+  const cant = Math.max(1, parseInt($('cantidad').value, 10) || 1);
+  closeForm(); openMovForm(b.dataset.sum, 'entrada', cant);
+});
 function setPrev(src) {
   const p = $('prev'); let n;
   if (src) { n = document.createElement('img'); n.src = src; n.alt = 'Foto del equipo'; n.referrerPolicy = 'no-referrer'; }
   else { n = document.createElement('div'); n.className = 'ph'; n.textContent = 'Sin foto'; }
   n.id = 'prev'; p.replaceWith(n);
 }
-/* Recordar datos para no volver a escribirlos */
-const KEEP = ['nombre','marca','modelo','categoria','estado','ubicacion','responsable','fecha','notas']; // no se repiten: código, serie, foto
-$('keep').checked = LS.get('keep', true);
-$('keep').addEventListener('change', () => { LS.set('keep', $('keep').checked); if (!editing) fillNew($('keep').checked ? LS.get('ultimo', null) : null); });
-function fillNew(src) {
-  for (const k of F) { $(k).value = ''; $(k).classList.remove('filled'); }
-  $('estado').value = 'Operativo'; $('cantidad').value = 1; $('codigo').value = nextCode();
-  if (src) for (const k of KEEP) if (src[k]) { $(k).value = src[k]; $(k).classList.add('filled'); }
-  updLink();
-}
-F.forEach(k => $(k).addEventListener('input', () => $(k).classList.remove('filled')));
-$('clearF').addEventListener('click', () => { if (!editing) { fillNew(null); $('nombre').focus(); } });
 function openForm(it, copyFrom) {
   editing = it ? Object.assign({}, it) : null; photoBlob = null; if (photoUrl) { URL.revokeObjectURL(photoUrl); photoUrl = null; }
-  $('dTitle').textContent = it ? 'Editar equipo' : 'Nuevo equipo';
-  $('keepRow').hidden = !!it;
-  if (it) { for (const k of F) { $(k).value = it[k] ?? ''; $(k).classList.remove('filled'); } }
-  else fillNew(copyFrom || ($('keep').checked ? LS.get('ultimo', null) : null));
-  if (copyFrom) { $('dTitle').textContent = 'Nuevo equipo (copia)'; if (copyFrom.cantidad) $('cantidad').value = copyFrom.cantidad; }
+  construirCampos(!it);
+  $('dTitle').textContent = it ? 'Editar equipo' : copyFrom ? 'Nuevo equipo (copia)' : 'Nuevo equipo';
+  $('cantWrap').hidden = !!it; $('keepRow').hidden = !!it; $('matchBox').hidden = true;
+  if (it) {
+    $('nombre').value = it.nombre || '';
+    for (const c of campos()) { const el = $('f_' + c.k); if (el) { el.value = getVal(it, c.k); el.classList.remove('filled'); } }
+  } else fillNew(copyFrom || ($('keep').checked ? LS.get('ultimo', null) : null));
+  if (copyFrom) $('cantidad').value = 1;
   setPrev(it ? (it._img || (it.fotoId ? foto(it.fotoId) : null)) : null);
-  $('delBtn').hidden = !it; $('dupBtn').hidden = !it; $('confirm').hidden = true; $('fMsg').textContent = '';
-  $('stamp').textContent = !it ? '' : it._pend ? 'Tiene cambios guardados en este teléfono que aún no se suben.' :
-    it.actualizadoEn ? `Última actualización: ${it.actualizadoEn} por ${it.actualizadoPor || '—'}` + (it.creadoPor ? ` · registrado por ${it.creadoPor}` : '') : '';
+  $('delBtn').hidden = !it; $('confirm').hidden = true; $('fMsg').textContent = '';
+  $('stamp').textContent = it && it.actualizadoEn ? `Última actualización: ${fmtF(it.actualizadoEn)} por ${it.actualizadoPor || '—'}` : '';
   updLink();
   $('ov').hidden = false; document.body.style.overflow = 'hidden';
+  if (!it) setTimeout(() => $('nombre').focus(), 50);
 }
-function closeForm() { closeCam(); $('ov').hidden = true; document.body.style.overflow = ''; editing = null; }
+function closeForm() { closeCam(); $('ov').hidden = true; editing = null; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; }
 $('addBtn').addEventListener('click', () => openForm(null));
 $('fab').addEventListener('click', () => openForm(null));
 $('cancel').addEventListener('click', closeForm);
 $('ov').addEventListener('click', e => { if (e.target === $('ov')) closeForm(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('ov').hidden) closeForm(); if (!$('adm').hidden) $('adm').hidden = true; } });
-$('list').addEventListener('click', e => { const b = e.target.closest('.it'); if (!b) return; const it = items.find(i => i.id === b.dataset.id); if (it) openForm(it); });
 
 async function shrink(file) {
   const url = URL.createObjectURL(file);
@@ -283,15 +411,14 @@ async function shrink(file) {
     return await new Promise(ok => c.toBlob(b => ok(b || file), 'image/jpeg', 0.8));
   } catch { return file; } finally { URL.revokeObjectURL(url); }
 }
-async function onPick(e) {
-  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
-  photoBlob = await shrink(f);
-  if (photoUrl) URL.revokeObjectURL(photoUrl); photoUrl = URL.createObjectURL(photoBlob); setPrev(photoUrl);
-}
-/* Cámara propia dentro de la app (no depende del selector del teléfono) */
+function setPhoto(blob) { photoBlob = blob; if (photoUrl) URL.revokeObjectURL(photoUrl); photoUrl = URL.createObjectURL(blob); setPrev(photoUrl); }
+async function onPick(e) { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) setPhoto(await shrink(f)); }
+$('gal').addEventListener('change', onPick); $('cam').addEventListener('change', onPick);
+
+/* Cámara propia */
 let stream = null, facing = 'environment';
 async function startCam() {
-  stopCam(); $('camErr').textContent = '';
+  stopCam();
   stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   $('vid').srcObject = stream; await $('vid').play().catch(() => {});
 }
@@ -300,10 +427,9 @@ function closeCam() { stopCam(); $('camV').hidden = true; }
 $('camBtn').addEventListener('click', async () => {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $('cam').click(); return; }
   $('camV').hidden = false;
-  try { await startCam(); }
-  catch (err) { closeCam(); $('cam').click(); }   // sin permiso de cámara: usa la cámara del sistema
+  try { await startCam(); } catch { closeCam(); $('cam').click(); }
 });
-$('camFlip').addEventListener('click', async () => { facing = facing === 'environment' ? 'user' : 'environment'; try { await startCam(); } catch { $('camErr').textContent = 'No se pudo cambiar de cámara.'; } });
+$('camFlip').addEventListener('click', async () => { facing = facing === 'environment' ? 'user' : 'environment'; try { await startCam(); } catch {} });
 $('camX').addEventListener('click', closeCam);
 $('shot').addEventListener('click', async () => {
   const v = $('vid'); if (!v.videoWidth) return;
@@ -311,67 +437,232 @@ $('shot').addEventListener('click', async () => {
   const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
   const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8));
-  closeCam(); if (!blob) return;
-  photoBlob = blob; if (photoUrl) URL.revokeObjectURL(photoUrl); photoUrl = URL.createObjectURL(blob); setPrev(photoUrl);
+  closeCam(); if (blob) setPhoto(blob);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && stream) closeCam(); });
-$('cam').addEventListener('change', onPick); $('gal').addEventListener('change', onPick);
-
-/* Google Lens: comparte la foto con la app de Google (Android e iPhone) */
 $('lens').addEventListener('click', async () => {
   let blob = photoBlob;
   if (!blob && editing && editing._img) { try { blob = await (await fetch(editing._img)).blob(); } catch {} }
   if (blob) {
     const file = new File([blob], 'equipo.jpg', { type: 'image/jpeg' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); $('fMsg').textContent = ''; return; }
-      catch (err) { if (err && err.name === 'AbortError') return; }
-    }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (err) { if (err && err.name === 'AbortError') return; } }
   }
-  $('fMsg').textContent = blob ? 'Este teléfono no permite compartir la foto. Abre la app de Google → ícono de cámara (Lens) y elige la foto de tu galería.' : 'Primero toma la foto. Luego elige «Google» en el menú para buscarla con Lens.';
+  $('fMsg').textContent = blob ? 'Este teléfono no permite compartir la foto: abre la app de Google → Lens y elige la foto.' : 'Primero toma la foto. Luego elige «Google» en el menú para buscarla con Lens.';
 });
 
 $('form').addEventListener('submit', async e => {
   e.preventDefault();
-  const data = {}; for (const k of F) data[k] = String($(k).value).trim();
-  data.cantidad = String(Math.max(0, parseInt(data.cantidad, 10) || 1));
-  if (!data.nombre) { $('fMsg').textContent = 'Falta el nombre.'; return; }
-  const ult = {}; for (const k of KEEP) ult[k] = data[k]; LS.set('ultimo', ult);
-  const now = Date.now(); let op;
+  const nombre = $('nombre').value.trim().replace(/\s+/g, ' ');
+  if (!nombre) { $('fMsg').textContent = 'Falta el nombre.'; $('nombre').focus(); return; }
+  const data = { nombre }, extras = {};
+  for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; const v = String(el.value).trim(); if (esExtra(c.k)) { if (v) extras[c.k] = v; } else data[c.k] = v; }
+  const now = Date.now(); const nuevas = [];
   if (!editing) {
+    if (Object.keys(extras).length) data.extras = JSON.stringify(extras);
+    if (!data.codigo) data.codigo = nextCode();
     data.fotoId = '';
-    op = { opId: uid('op_'), t: now, kind: 'set', id: uid('eq_'), data, photo: photoBlob || null };
+    const id = uid('eq_');
+    nuevas.push({ opId: uid('op_'), t: now, kind: 'set', id, data, photo: photoBlob || null });
+    const cant = Math.max(0, parseInt($('cantidad').value, 10) || 0);
+    if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), fecha: nowLocal().replace('T', ' ') } });
+    const ult = Object.assign({}, data); if (Object.keys(extras).length) ult.extras = JSON.stringify(extras); LS.set('ultimo', ult);
   } else {
-    const changed = {}; for (const k of F) if (String(data[k] ?? '') !== String(editing[k] ?? '')) changed[k] = data[k];
+    let oldEx = {}; try { oldEx = JSON.parse(editing.extras || '{}') || {}; } catch {}
+    const exStr = JSON.stringify(Object.assign({}, oldEx, extras));
+    const changed = {};
+    for (const k of Object.keys(data)) if (String(data[k] ?? '') !== String(editing[k] ?? '')) changed[k] = data[k];
+    if (exStr !== JSON.stringify(oldEx) && (Object.keys(extras).length || Object.keys(oldEx).length)) changed.extras = exStr;
     if (photoBlob) changed.fotoId = '';
     if (!Object.keys(changed).length) { closeForm(); return; }
     const prev = {}; for (const k of Object.keys(changed)) prev[k] = editing[k] ?? '';
-    const full = {}; for (const k of [...F, 'fotoId']) full[k] = editing[k] ?? '';
-    op = { opId: uid('op_'), t: now, kind: 'update', id: editing.id, data: changed, prev, full, photo: photoBlob || null };
+    const full = {}; for (const k of ['codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable','unidad','fecha','notas','fotoId','extras']) full[k] = editing[k] ?? '';
+    nuevas.push({ opId: uid('op_'), t: now, kind: 'update', id: editing.id, data: changed, prev, full, photo: photoBlob || null });
   }
-  try { await putOp(op); } catch (err) { $('fMsg').textContent = 'No se pudo guardar en el teléfono: ' + (err && err.message || ''); return; }
+  try { for (const o of nuevas) await putOp(o); } catch (err) { $('fMsg').textContent = 'No se pudo guardar en el teléfono: ' + (err && err.message || ''); return; }
   photoBlob = null; closeForm(); render(); syncUI(); sync();
 });
-$('dupBtn').addEventListener('click', () => { if (!editing) return; const src = Object.assign({}, editing); closeForm(); openForm(null, src); });
 $('delBtn').addEventListener('click', () => $('confirm').hidden = false);
 $('delNo').addEventListener('click', () => $('confirm').hidden = true);
 $('delYes').addEventListener('click', async () => {
   if (!editing) return;
-  const id = editing.id, enServidor = server.some(i => i.id === id);
-  for (const o of ops.filter(o => o.id === id)) await dropOp(o.opId);
+  const id = editing.id, enServidor = server.items.some(i => i.id === id);
+  for (const o of ops.filter(o => o.id === id || (o.kind === 'mov' && o.data.equipoId === id))) if (!enServidor) await dropOp(o.opId);
   if (enServidor) await putOp({ opId: uid('op_'), t: Date.now(), kind: 'delete', id, data: {} });
-  closeForm(); render(); syncUI(); sync();
+  closeForm(); closeDet(); render(); syncUI(); sync();
 });
 
+/* ---------- entradas y salidas ---------- */
+let movEq = null, movTipo = 'entrada', firmaOk = false;
+function openMovForm(eqId, tipo, cant) {
+  const it = byId(eqId); if (!it) return;
+  movEq = eqId; $('mMsg').textContent = '';
+  $('mCant').value = cant || 1; $('mCon').value = ''; $('mDes').value = ''; $('mNotas').value = ''; $('mFecha').value = nowLocal();
+  setTipo(tipo || 'entrada');
+  $('mov').hidden = false; document.body.style.overflow = 'hidden';
+}
+function setTipo(t) {
+  movTipo = t; const it = byId(movEq) || {};
+  $('mIn').setAttribute('aria-pressed', t === 'entrada'); $('mOut').setAttribute('aria-pressed', t === 'salida');
+  $('mT').textContent = (t === 'entrada' ? 'Entrada · ' : 'Salida · ') + (it.nombre || '');
+  $('mMot').innerHTML = MOTIVOS[t].map(m => `<option>${esc(m)}</option>`).join('');
+  $('mConL').textContent = t === 'entrada' ? 'Recibido de (persona o proveedor)' : 'Entregado a (quién recibe)';
+  $('mDesL').textContent = t === 'entrada' ? 'Lugar donde se guarda' : 'Destino / proyecto';
+  $('mStk').textContent = `Stock actual: ${it._stock ?? 0} ${it.unidad || 'unidades'}`;
+  $('mSave').textContent = t === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
+  motivoUI();
+}
+function motivoUI() {
+  const ent = $('mMot').value === 'Entrega definitiva';
+  $('firmaBox').hidden = !ent;
+  if (ent) { setTimeout(initFirma, 30); $('mSave').textContent = 'Registrar entrega y generar constancia'; }
+  else $('mSave').textContent = movTipo === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
+}
+$('mIn').addEventListener('click', () => setTipo('entrada'));
+$('mOut').addEventListener('click', () => setTipo('salida'));
+$('mMot').addEventListener('change', motivoUI);
+function closeMov() { $('mov').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; }
+$('mCancel').addEventListener('click', closeMov);
+$('mov').addEventListener('click', e => { if (e.target === $('mov')) closeMov(); });
+
+/* firma */
+let fctx = null, drawing = false;
+function initFirma() {
+  const c = $('firma'); const r = c.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  fctx = c.getContext('2d'); fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fctx.fillStyle = '#fff'; fctx.fillRect(0, 0, r.width, r.height);
+  fctx.strokeStyle = '#111'; fctx.lineWidth = 2.4; fctx.lineCap = 'round'; fctx.lineJoin = 'round';
+  firmaOk = false;
+}
+const pos = (e) => { const r = $('firma').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+$('firma').addEventListener('pointerdown', e => { if (!fctx) return; drawing = true; $('firma').setPointerCapture(e.pointerId); const [x, y] = pos(e); fctx.beginPath(); fctx.moveTo(x, y); });
+$('firma').addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); fctx.lineTo(x, y); fctx.stroke(); firmaOk = true; });
+['pointerup','pointercancel','pointerleave'].forEach(ev => $('firma').addEventListener(ev, () => { drawing = false; }));
+$('firmaClr').addEventListener('click', initFirma);
+
+$('mForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const it = byId(movEq); if (!it) return;
+  const cant = parseInt($('mCant').value, 10);
+  if (!(cant > 0)) { $('mMsg').textContent = 'Escribe una cantidad mayor que 0.'; return; }
+  const motivo = $('mMot').value, con = $('mCon').value.trim();
+  if (movTipo === 'salida' && motivo === 'Entrega definitiva' && !con) { $('mMsg').textContent = 'Para la constancia escribe a quién se entrega.'; $('mCon').focus(); return; }
+  if (movTipo === 'salida' && cant > it._stock && !$('mMsg').dataset.ok) { $('mMsg').textContent = `Solo hay ${it._stock} en stock. Toca de nuevo para registrar igual.`; $('mMsg').dataset.ok = '1'; return; }
+  delete $('mMsg').dataset.ok;
+  let firma = null;
+  if (!$('firmaBox').hidden && firmaOk) firma = await new Promise(ok => $('firma').toBlob(ok, 'image/jpeg', 0.85));
+  const id = uid('mv_');
+  const op = { opId: uid('op_'), t: Date.now(), kind: 'mov', id, photo: firma, photoField: 'firmaId',
+    data: { equipoId: it.id, tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), fecha: ($('mFecha').value || nowLocal()).replace('T', ' '), firmaId: '' } };
+  await putOp(op);
+  closeMov(); render(); syncUI(); sync();
+  if (motivo === 'Entrega definitiva') openMv(id);
+});
+
+/* ---------- constancia / detalle de movimiento ---------- */
+let consMv = null;
+function openMv(id) {
+  merge(); const m = movs.find(x => x.id === id); if (!m) return;
+  consMv = m; const it = byId(m.equipoId) || {};
+  const sal = m.tipo === 'salida', ent = m.motivo === 'Entrega definitiva';
+  const firmaSrc = m._firma || (m.firmaId ? foto(m.firmaId) : '');
+  $('cons').innerHTML = `<h2 id="consT">${ent ? 'Constancia de entrega' : sal ? 'Salida de equipo' : 'Entrada de equipo'}</h2>
+    <div style="font-size:13px;color:#555">N.º ${esc(String(m.id).replace(/^mv_/, '').toUpperCase())}</div>
+    <dl class="kv">
+      <dt>Fecha</dt><dd>${esc(fmtF(m.fecha))}</dd>
+      <dt>Equipo</dt><dd>${esc(it.nombre || m.nombre || '')}${it.marca || it.modelo ? ' — ' + esc([it.marca, it.modelo].filter(Boolean).join(' ')) : ''}</dd>
+      ${it.codigo || m.codigo ? `<dt>Código</dt><dd>${esc(it.codigo || m.codigo)}</dd>` : ''}
+      ${it.serie ? `<dt>N.º de serie</dt><dd>${esc(it.serie)}</dd>` : ''}
+      <dt>Cantidad</dt><dd><b>${esc(m.cantidad)}</b> ${esc(it.unidad || '')}</dd>
+      <dt>Motivo</dt><dd>${esc(m.motivo || (sal ? 'Salida' : 'Entrada'))}</dd>
+      <dt>${sal ? 'Entregado por' : 'Recibido por'}</dt><dd>${esc(m.registradoPor || me)}</dd>
+      ${m.contraparte ? `<dt>${sal ? 'Recibido por' : 'Entregado por'}</dt><dd>${esc(m.contraparte)}</dd>` : ''}
+      ${m.destino ? `<dt>${sal ? 'Destino' : 'Lugar'}</dt><dd>${esc(m.destino)}</dd>` : ''}
+      ${m.notas ? `<dt>Observaciones</dt><dd>${esc(m.notas)}</dd>` : ''}
+    </dl>
+    ${firmaSrc ? `<div style="font-size:13px;color:#555">Firma de quien recibe</div><img class="sig" src="${esc(firmaSrc)}" alt="Firma" referrerpolicy="no-referrer">` : ent ? '<div style="font-size:13px;color:#555;margin-top:14px">Firma: ______________________</div>' : ''}`;
+  $('consPend').textContent = m._pend ? '⏳ Guardada en el teléfono, se sube al sincronizar' : '';
+  $('consShare').textContent = ent ? 'Compartir constancia' : 'Compartir';
+  $('consMsg').textContent = '';
+  $('consOv').hidden = false; document.body.style.overflow = 'hidden';
+}
+function consTexto() {
+  const m = consMv, it = byId(m.equipoId) || {}, sal = m.tipo === 'salida';
+  return [m.motivo === 'Entrega definitiva' ? 'CONSTANCIA DE ENTREGA' : (sal ? 'SALIDA DE EQUIPO' : 'ENTRADA DE EQUIPO'),
+    'N.º ' + String(m.id).replace(/^mv_/, '').toUpperCase(), 'Fecha: ' + fmtF(m.fecha),
+    'Equipo: ' + (it.nombre || m.nombre || '') + (it.marca || it.modelo ? ' — ' + [it.marca, it.modelo].filter(Boolean).join(' ') : ''),
+    it.codigo ? 'Código: ' + it.codigo : '', it.serie ? 'Serie: ' + it.serie.replace(/\n/g, ', ') : '',
+    'Cantidad: ' + m.cantidad + ' ' + (it.unidad || ''), 'Motivo: ' + (m.motivo || ''),
+    (sal ? 'Entregado por: ' : 'Recibido por: ') + (m.registradoPor || me),
+    m.contraparte ? (sal ? 'Recibido por: ' : 'Entregado por: ') + m.contraparte : '',
+    m.destino ? 'Destino: ' + m.destino : '', m.notas ? 'Observaciones: ' + m.notas : ''].filter(Boolean).join('\n');
+}
+$('consShare').addEventListener('click', async () => {
+  const text = consTexto();
+  try {
+    const files = [];
+    if (consMv._firma) { try { const b = await (await fetch(consMv._firma)).blob(); files.push(new File([b], 'firma.jpg', { type: 'image/jpeg' })); } catch {} }
+    if (navigator.share) { const d = { title: 'Constancia', text }; if (files.length && navigator.canShare && navigator.canShare({ files })) d.files = files; await navigator.share(d); return; }
+  } catch (err) { if (err && err.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); $('consMsg').textContent = 'Constancia copiada. Pégala en WhatsApp o correo.'; }
+  catch { $('consMsg').textContent = 'Haz una captura de pantalla para compartirla.'; }
+});
+$('consClose').addEventListener('click', () => { $('consOv').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; });
+$('consOv').addEventListener('click', e => { if (e.target === $('consOv')) $('consClose').click(); });
+
+/* ---------- copiar tablas ---------- */
 $('copyCsv').addEventListener('click', async () => {
-  const cols = ['codigo','nombre','marca','modelo','serie','categoria','estado','ubicacion','responsable','cantidad','fecha','notas'];
   const clean = v => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
-  const txt = [cols.join('\t'), ...items.map(i => cols.map(c => clean(i[c])).join('\t'))].join('\n');
-  try { await navigator.clipboard.writeText(txt); $('copyMsg').textContent = `Copiados ${items.length} equipos. Pega en Excel o Google Sheets.`; }
+  let txt;
+  if (tab === 'eq') {
+    const cs = campos().filter(c => c.show);
+    txt = [['Nombre','Stock', ...cs.map(c => c.l)].join('\t'), ...items.map(i => [i.nombre, i._stock, ...cs.map(c => getVal(i, c.k))].map(clean).join('\t'))].join('\n');
+  } else {
+    const cols = [['fecha','Fecha'],['nombre','Equipo'],['tipo','Tipo'],['motivo','Motivo'],['cantidad','Cantidad'],['contraparte','Entregado a / Recibido de'],['destino','Destino'],['registradoPor','Registró'],['notas','Observaciones']];
+    txt = [cols.map(c => c[1]).join('\t'), ...movs.slice().reverse().map(m => cols.map(([k]) => clean(k === 'nombre' ? (m.nombre || (byId(m.equipoId) || {}).nombre) : m[k])).join('\t'))].join('\n');
+  }
+  try { await navigator.clipboard.writeText(txt); $('copyMsg').textContent = 'Copiado. Pega en Excel o Google Sheets.'; }
   catch { $('copyMsg').textContent = 'No se pudo copiar. Los datos también están en tu Google Sheet.'; }
 });
 
-/* ---------- administración de dispositivos ---------- */
+/* ---------- campos (administrador) ---------- */
+let cfgDraft = [];
+function openCfg() { cfgDraft = campos().map(c => Object.assign({}, c)); drawCfg(); $('cfgMsg').textContent = ''; $('cfg').hidden = false; document.body.style.overflow = 'hidden'; }
+function drawCfg() {
+  $('cfgList').innerHTML = `<div class="cf"><span></span><b>Nombre del equipo · Cantidad</b><span class="hint">siempre</span></div>` +
+    cfgDraft.map((c, i) => `<div class="cf" data-i="${i}">
+      <div class="ud"><button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button type="button" data-dn="${i}" ${i === cfgDraft.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>
+      <div><input type="text" data-l="${i}" value="${esc(c.l)}" aria-label="Nombre del campo">${esExtra(c.k) ? `<button type="button" class="del" data-rm="${i}" style="min-height:30px;font-size:13px;margin-top:4px">Quitar campo</button>` : ''}</div>
+      <div class="tg"><label><input type="checkbox" data-sh="${i}" ${c.show ? 'checked' : ''}> Mostrar</label><label><input type="checkbox" data-al="${i}" ${c.alta ? 'checked' : ''}> Pedir al crear</label></div></div>`).join('');
+}
+$('cfgList').addEventListener('click', e => {
+  const t = e.target, mv = (a, b) => { [cfgDraft[a], cfgDraft[b]] = [cfgDraft[b], cfgDraft[a]]; drawCfg(); };
+  if (t.dataset.up) mv(+t.dataset.up, +t.dataset.up - 1);
+  else if (t.dataset.dn) mv(+t.dataset.dn, +t.dataset.dn + 1);
+  else if (t.dataset.rm) { cfgDraft.splice(+t.dataset.rm, 1); drawCfg(); }
+});
+$('cfgList').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.sh) cfgDraft[+t.dataset.sh].show = t.checked;
+  if (t.dataset.al) { cfgDraft[+t.dataset.al].alta = t.checked; if (t.checked) cfgDraft[+t.dataset.al].show = true; drawCfg(); }
+});
+$('cfgList').addEventListener('input', e => { const t = e.target; if (t.dataset.l) cfgDraft[+t.dataset.l].l = t.value.slice(0, 60); });
+$('cfgAdd').addEventListener('click', () => {
+  const l = $('cfgNew').value.trim(); if (!l) { $('cfgNew').focus(); return; }
+  cfgDraft.push({ k: 'x_' + Date.now().toString(36), l: l.slice(0, 60), show: true, alta: false }); $('cfgNew').value = ''; drawCfg();
+});
+$('cfgReset').addEventListener('click', () => { cfgDraft = DEF_CAMPOS.map(c => Object.assign({}, c)).concat(cfgDraft.filter(c => esExtra(c.k))); drawCfg(); });
+$('cfgSave').addEventListener('click', async () => {
+  const valor = cfgDraft.map(c => ({ k: c.k, l: c.l.trim() || (DEF_CAMPOS.find(d => d.k === c.k) || {}).l || c.k, show: !!c.show, alta: !!c.alta }));
+  $('cfgSave').disabled = true; $('cfgMsg').textContent = 'Guardando…';
+  try { const r = await api('setConfig', { clave: 'campos', valor }, 30000); recibir({ config: r.config }); render(); $('cfgMsg').textContent = '✓ Guardado. Los demás teléfonos lo verán al sincronizar.'; }
+  catch (err) { $('cfgMsg').textContent = 'No se pudo guardar (necesitas señal): ' + err.message; }
+  finally { $('cfgSave').disabled = false; }
+});
+$('cfgBtn').addEventListener('click', openCfg);
+$('cfgClose').addEventListener('click', () => { $('cfg').hidden = true; document.body.style.overflow = ''; });
+
+/* ---------- dispositivos (administrador) ---------- */
 const ESTXT = { pendiente: 'Pendiente', aprobado: 'Aprobado', admin: 'Administrador', bloqueado: 'Bloqueado' };
 async function loadDevices() {
   $('admMsg').textContent = 'Cargando…';
@@ -384,20 +675,18 @@ function showDevices(list) {
   const pend = list.filter(d => d.estado === 'pendiente').length;
   $('admBtn').textContent = pend ? `Dispositivos (${pend} por aprobar)` : 'Dispositivos';
   $('admList').innerHTML = list.map(d => {
-    const mine = d.deviceId === deviceId;
-    const b = [];
+    const mine = d.deviceId === deviceId, b = [];
     if (d.estado !== 'aprobado' && d.estado !== 'admin') b.push(`<button class="pri" data-t="${esc(d.deviceId)}" data-e="aprobado">Aprobar</button>`);
     if (!mine && d.estado !== 'bloqueado') b.push(`<button class="del" data-t="${esc(d.deviceId)}" data-e="bloqueado">Bloquear</button>`);
     if (!mine && d.estado === 'aprobado') b.push(`<button data-t="${esc(d.deviceId)}" data-e="admin">Hacer admin</button>`);
     if (!mine && d.estado === 'admin') b.push(`<button data-t="${esc(d.deviceId)}" data-e="aprobado">Quitar admin</button>`);
     return `<div class="dev"><div><b>${esc(d.nombre)}</b>${mine ? ' (este teléfono)' : ''}<br>
-      <span class="hint">Código ${esc(d.corto)} · ${esc(d.telefono)} · ${esc(ESTXT[d.estado] || d.estado)}<br>Pidió: ${esc(d.solicitado)}${d.ultimoUso ? ' · último uso: ' + esc(d.ultimoUso) : ''}</span></div>
+      <span class="hint">Código ${esc(d.corto)} · ${esc(d.telefono)} · ${esc(ESTXT[d.estado] || d.estado)}<br>Pidió: ${esc(fmtF(d.solicitado))}${d.ultimoUso ? ' · último uso: ' + esc(fmtF(d.ultimoUso)) : ''}</span></div>
       <div class="b">${b.join('')}</div></div>`;
   }).join('') || '<p class="hint">No hay dispositivos.</p>';
 }
 $('admBtn').addEventListener('click', () => { $('adm').hidden = false; loadDevices(); });
 $('admClose').addEventListener('click', () => $('adm').hidden = true);
-$('adm').addEventListener('click', e => { if (e.target === $('adm')) $('adm').hidden = true; });
 $('admList').addEventListener('click', async e => {
   const b = e.target.closest('button[data-t]'); if (!b) return;
   b.disabled = true;
@@ -405,13 +694,16 @@ $('admList').addEventListener('click', async e => {
   catch (err) { $('admMsg').textContent = 'No se pudo cambiar: ' + err.message; b.disabled = false; }
 });
 
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; for (const id of ['camV','consOv','mov','ov','cfg','adm','det']) if (!$(id).hidden) { if (id === 'camV') closeCam(); else if (id === 'det') closeDet(); else if (id === 'ov') closeForm(); else if (id === 'mov') closeMov(); else { $(id).hidden = true; document.body.style.overflow = ''; } break; } });
+
 /* ---------- inicio ---------- */
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 (async () => {
+  idb = await openIdb(); if (!idb) memOnly = true;
+  await cargarIdentidad();
   await loadOps();
   route();
-  if (estado === 'aprobado' || estado === 'admin') {
-    render(); syncUI();
+  if (okUser()) {
     await refresh(true);
     if (estado === 'admin') api('devices', {}, 30000).then(r => showDevices(r.devices)).catch(() => {});
   } else if (estado === 'pendiente') check();
