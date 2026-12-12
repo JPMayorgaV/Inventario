@@ -90,10 +90,16 @@ function expulsar(nuevo) {
 }
 const okUser = () => estado === 'aprobado' || estado === 'admin';
 function setEstado(e) { if (e && e !== estado) { estado = e; guardarIdentidad(); route(); } }
+function guardarCopia() { tx('meta', 'readwrite', st => st.put({ items: server.items, movs: server.movs, config: server.config }, 'snap')).catch(() => {}); }
+async function cargarCopia() {
+  try { const v = await tx('meta', 'readonly', st => st.get('snap'));
+    if (v) { if (!server.items.length && v.items) server.items = v.items; if (!server.movs.length && v.movs) server.movs = v.movs; if (!Object.keys(server.config).length && v.config) server.config = v.config; } } catch {}
+}
 function recibir(r) {
   if (r.items) { server.items = r.items; LS.set('items', r.items); }
   if (r.movs) { server.movs = r.movs; LS.set('movs', r.movs); }
   if (r.config && !LS.get('cfgDirty', false)) { server.config = r.config; LS.set('config', r.config); }
+  guardarCopia();
 }
 
 /* ---------- pantalla de acceso ---------- */
@@ -152,7 +158,7 @@ function campoHTML(c) {
   const id = 'f_' + c.k, lab = `<label for="${id}">${esc(c.l)}</label>`;
   let inp;
   if (c.tipo === 'lista') {
-    inp = `<select id="${id}" data-lista="${esc(c.k)}">${opcionesHTML(c, '')}</select>` +
+    inp = (estado === 'admin' ? `<div class="selwrap"><select id="${id}" data-lista="${esc(c.k)}">${opcionesHTML(c, '')}</select><button type="button" class="addbtn" data-showadd="${esc(c.k)}" aria-label="Agregar opción a ${esc(c.l)}" title="Agregar opción">＋</button></div>` : `<select id="${id}" data-lista="${esc(c.k)}">${opcionesHTML(c, '')}</select>`) +
       (estado === 'admin' ? `<div class="addop" id="add_${esc(c.k)}" hidden><input placeholder="Nueva opción" aria-label="Nueva opción para ${esc(c.l)}"><button type="button" data-addop="${esc(c.k)}">Agregar</button></div>` : '');
   }
   else if (c.k === 'fecha') inp = `<input id="${id}" type="date">`;
@@ -179,12 +185,18 @@ document.addEventListener('change', e => {
   if (sel.value === '__add') { sel.value = ''; box.hidden = false; box.querySelector('input').focus(); }
 });
 document.addEventListener('click', e => {
+  const sb = e.target.closest && e.target.closest('[data-showadd]');
+  if (sb) { const box = $('add_' + sb.dataset.showadd); if (box) { box.hidden = false; box.querySelector('input').focus(); } return; }
   const b = e.target.closest && e.target.closest('[data-addop]'); if (!b) return;
   const k = b.dataset.addop, box = $('add_' + k), v = box.querySelector('input').value.trim(); if (!v) return;
   const cs = campos(), c = cs.find(x => x.k === k); if (!c) return;
   if (!c.ops.includes(v)) c.ops.push(v);
   guardarCampos(cs);
   setCampoVal(c, v); box.querySelector('input').value = ''; box.hidden = true;
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.closest || !e.target.closest('.addop')) return;
+  e.preventDefault(); const btn = e.target.closest('.addop').querySelector('[data-addop]'); if (btn) btn.click();
 });
 function guardarCampos(cs) {
   const valor = cs.map(c => ({ k: c.k, l: c.l, show: !!c.show, alta: !!c.alta, tipo: c.tipo || 'texto', ops: c.tipo === 'lista' ? (c.ops || []).filter(Boolean) : [] }));
@@ -520,6 +532,15 @@ $('form').addEventListener('submit', async e => {
     const cant = Math.max(0, parseInt($('cantidad').value, 10) || 0);
     if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), fecha: nowLocal().replace('T', ' ') } });
     const ult = Object.assign({}, data); if (Object.keys(extras).length) ult.extras = JSON.stringify(extras); LS.set('ultimo', ult);
+  } else if (ops.find(o => o.kind === 'set' && o.id === editing.id)) {
+    /* equipo que todavía no se sube: se corrige el mismo registro pendiente */
+    const op = ops.find(o => o.kind === 'set' && o.id === editing.id);
+    let oldEx = {}; try { oldEx = JSON.parse(op.data.extras || '{}') || {}; } catch {}
+    Object.assign(op.data, data);
+    const ex = Object.assign({}, oldEx, extras); if (Object.keys(ex).length) op.data.extras = JSON.stringify(ex);
+    if (photoBlob) { op.photo = photoBlob; op.data.fotoId = ''; }
+    try { await putOp(op); } catch (err) { $('fMsg').textContent = 'No se pudo guardar en el teléfono: ' + (err && err.message || ''); return; }
+    photoBlob = null; closeForm(); render(); syncUI(); sync(); return;
   } else {
     let oldEx = {}; try { oldEx = JSON.parse(editing.extras || '{}') || {}; } catch {}
     const exStr = JSON.stringify(Object.assign({}, oldEx, extras));
@@ -612,7 +633,9 @@ $('mForm').addEventListener('submit', async e => {
   if (movEdit) {
     const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim() };
     const data = {}; for (const k of Object.keys(nuevo)) if (String(nuevo[k]) !== String(m[k] ?? '')) data[k] = nuevo[k];
-    if (Object.keys(data).length) { await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data }); render(); syncUI(); sync(); }
+    const pend = ops.find(o => o.kind === 'mov' && o.id === m.id);
+    if (pend) { Object.assign(pend.data, nuevo); await putOp(pend); render(); syncUI(); sync(); }
+    else if (Object.keys(data).length) { await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data }); render(); syncUI(); sync(); }
     movEdit = null; closeMov(); return;
   }
   if (movTipo === 'salida' && cant > it._stock && !$('mMsg').dataset.ok) { $('mMsg').textContent = `Solo hay ${it._stock} en stock. Toca de nuevo para registrar igual.`; $('mMsg').dataset.ok = '1'; return; }
@@ -682,7 +705,8 @@ $('consAnu').addEventListener('click', () => { $('anuConf').hidden = false; });
 $('anuNo').addEventListener('click', () => { $('anuConf').hidden = true; });
 $('anuYes').addEventListener('click', async () => {
   const m = consMv; if (!m) return;
-  await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data: { anulado: 'SI' } });
+  const pend = ops.find(o => o.kind === 'mov' && o.id === m.id);
+  if (pend) await dropOp(pend.opId); else await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data: { anulado: 'SI' } });
   $('consOv').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; render(); syncUI(); sync();
 });
 $('consClose').addEventListener('click', () => { $('consOv').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; });
@@ -712,7 +736,8 @@ function drawCfg() {
       <div class="ud"><button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button type="button" data-dn="${i}" ${i === cfgDraft.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>
       <div><input type="text" data-l="${i}" value="${esc(c.l)}" aria-label="Nombre del campo">${esExtra(c.k) ? `<button type="button" class="del" data-rm="${i}" style="min-height:30px;font-size:13px;margin-top:4px">Quitar campo</button>` : ''}</div>
       <div class="tg"><label><input type="checkbox" data-sh="${i}" ${c.show ? 'checked' : ''}> Mostrar</label><label><input type="checkbox" data-al="${i}" ${c.alta ? 'checked' : ''}> Pedir al crear</label>${['fecha','serie','notas','codigo'].includes(c.k) ? '' : `<label><input type="checkbox" data-li="${i}" ${c.tipo === 'lista' ? 'checked' : ''}> Lista desplegable</label>`}</div>
-      ${c.tipo === 'lista' ? `<div class="full lista"><label class="hint" for="ops_${i}">Opciones de «${esc(c.l)}» (una por línea, en el orden que quieras)</label><textarea id="ops_${i}" data-op="${i}">${esc((c.ops || []).join('\n'))}</textarea>${usoHTML(c, i)}</div>` : ''}</div>`).join('');
+      ${c.tipo === 'lista' ? `<div class="full lista"><label class="hint" for="ops_${i}">Opciones de «${esc(c.l)}» (una por línea, en el orden que quieras)</label><textarea id="ops_${i}" data-op="${i}">${esc((c.ops || []).join('\n'))}</textarea>
+        <div class="addop"><input id="nop_${i}" placeholder="Nueva opción para ${esc(c.l)}" aria-label="Nueva opción para ${esc(c.l)}"><button type="button" data-cfgadd="${i}">＋ Agregar</button></div>${usoHTML(c, i)}</div>` : ''}</div>`).join('');
 }
 function usoHTML(c, i) {
   const ops = c.ops || [], cnt = {};
@@ -726,6 +751,7 @@ $('cfgList').addEventListener('click', e => {
   if (t.dataset.up) mv(+t.dataset.up, +t.dataset.up - 1);
   else if (t.dataset.dn) mv(+t.dataset.dn, +t.dataset.dn + 1);
   else if (t.dataset.rm) { cfgDraft.splice(+t.dataset.rm, 1); drawCfg(); }
+  else if (t.dataset.cfgadd) { const i = +t.dataset.cfgadd, v = $('nop_' + i).value.trim(); if (!v) { $('nop_' + i).focus(); return; } const c = cfgDraft[i]; c.ops = [...(c.ops || []).filter(x => x !== v), v]; drawCfg(); $('cfgMsg').textContent = `«${v}» agregada. Toca «Guardar para todos».`; }
 });
 $('cfgList').addEventListener('change', async e => {
   const t = e.target;
@@ -816,6 +842,7 @@ if ('serviceWorker' in navigator) {
 (async () => {
   idb = await openIdb(); if (!idb) memOnly = true;
   await cargarIdentidad();
+  await cargarCopia();
   await loadOps();
   route();
   if (okUser()) {
