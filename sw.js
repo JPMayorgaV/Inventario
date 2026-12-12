@@ -1,5 +1,5 @@
 /* Guarda la app en el teléfono para que abra sin señal */
-const V = 'inv-v6';
+const V = 'inv-v7';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
@@ -22,7 +22,7 @@ self.addEventListener('fetch', e => {
   // app: intenta la versión nueva (máx. 4 s); si no hay señal, usa la guardada
   e.respondWith((async () => {
     const c = await caches.open(V);
-    const net = fetch(req).then(r => { if (r && r.ok) c.put(req, r.clone()); return r; });
+    const net = fetch(req, { cache: 'no-store' }).then(r => { if (r && r.ok) c.put(req, r.clone()); return r; });
     const timeout = new Promise(res => setTimeout(res, 4000));
     try {
       const r = await Promise.race([net, timeout]);

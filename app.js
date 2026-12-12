@@ -786,7 +786,11 @@ $('admList').addEventListener('click', async e => {
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; for (const id of ['camV','consOv','mov','ov','cfg','adm','det']) if (!$(id).hidden) { if (id === 'camV') closeCam(); else if (id === 'det') closeDet(); else if (id === 'ov') closeForm(); else if (id === 'mov') closeMov(); else { $(id).hidden = true; document.body.style.overflow = ''; } break; } });
 
 /* ---------- inicio ---------- */
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {}));
+  let recargado = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (recargado || ops.length && syncing) return; recargado = true; location.reload(); });
+}
 (async () => {
   idb = await openIdb(); if (!idb) memOnly = true;
   await cargarIdentidad();
