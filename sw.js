@@ -1,5 +1,5 @@
 /* Guarda la app en el teléfono para que abra sin señal */
-const V = 'inv-v10';
+const V = 'inv-v11';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

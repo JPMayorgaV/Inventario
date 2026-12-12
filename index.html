@@ -155,6 +155,22 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 .addbtn{min-width:44px;font-size:20px;font-weight:800;padding:0;color:var(--sea2)}
 .addop input{flex:1;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px}
 .addop button{min-height:40px}
+/* unidades con ID */
+.uds{background:var(--tint);border-radius:12px;padding:10px}
+.uds .uh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.uds .ul{display:grid;gap:6px;margin-bottom:8px}
+.uds .ur{display:grid;grid-template-columns:2.2em minmax(0,1fr) 44px;gap:6px;align-items:center}
+.uds .ur span{color:var(--mute);font-size:14px;text-align:right}
+.uds .ur input{min-height:42px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 10px;font-size:16px}
+.uds .ur button{min-height:42px;padding:0;color:var(--bad)}
+.uds .uadd{width:100%;min-height:46px;font-size:16px;border-style:dashed}
+.uds .dupid{border-color:var(--bad)!important}
+.disp{background:var(--tint);border-radius:12px;padding:10px}
+.disp .dl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.disp label{display:flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:4px 12px;min-height:40px;cursor:pointer}
+.disp input{width:18px;height:18px;accent-color:var(--acc)}
+.idchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.idchips span{border:1px solid var(--line);border-radius:6px;padding:1px 8px;font-size:14px;background:var(--tint)}
 /* Pantalla de acceso */
 #gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:var(--sea);color:#fff}
 #gate .box{width:100%;max-width:440px}
@@ -227,7 +243,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div><b id="sMes">–</b>movimientos este mes</div>
       <div class="a"><b id="sCero">–</b>sin stock</div>
     </div>
-    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 10</div>
+    <div id="who"></div><div id="ver" style="font-size:11px;color:#9fc3d3;margin-top:2px">versión 11</div>
     <div class="tabs" role="tablist">
       <button role="tab" id="tabEq" aria-selected="true">Equipos</button>
       <button role="tab" id="tabKx" aria-selected="false">Kardex</button>
@@ -281,6 +297,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <div class="f full big"><label for="nombre">Nombre del equipo *</label><input id="nombre" required maxlength="120" list="nomList" autocomplete="off"></div>
       <div class="full" id="matchBox" hidden></div>
       <div class="f big" id="cantWrap"><label for="cantidad">Cantidad</label><input id="cantidad" type="number" min="0" inputmode="numeric" value="1"></div>
+      <div class="full uds" id="fUds" data-cant="cantidad"></div>
       <div id="altaFields" class="full grid" style="gap:10px"></div>
     </div>
     <details class="more" id="moreBox">
@@ -321,6 +338,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
       <button type="button" class="btn-out" id="detOut">－ Salida</button>
     </div>
     <div class="links"><button type="button" id="detEdit">Editar datos</button><button type="button" id="detDup">Duplicar</button></div>
+    <div id="detIds"></div>
     <dl class="kv" id="detKv"></dl>
     <h3 class="sec">Kardex</h3>
     <div class="mlist" id="detKx"></div>
@@ -336,6 +354,8 @@ h3.sec{font-size:17px;margin:18px 0 8px}
     <div class="grid">
       <div class="f big"><label for="mCant">Cantidad *</label><input id="mCant" type="number" min="1" inputmode="numeric" value="1"></div>
       <div class="f"><label for="mMot">Motivo</label><select id="mMot"></select></div>
+      <div class="full uds" id="mUds" data-cant="mCant"></div>
+      <div class="full disp" id="mDisp" hidden></div>
       <div class="f"><label for="mCon" id="mConL">Recibido de</label><input id="mCon" list="dl_contraparte" autocomplete="off"></div>
       <div class="f"><label for="mDes" id="mDesL">Lugar / proyecto</label><input id="mDes" list="dl_destino" autocomplete="off"></div>
       <div class="f"><label for="mFecha">Fecha y hora</label><input id="mFecha" type="datetime-local"></div>
@@ -391,7 +411,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
   <div class="cbar"><button type="button" id="camX">Cancelar</button><button type="button" id="shot" aria-label="Tomar foto"></button><button type="button" id="camFlip">Girar</button></div>
 </div>
 
-<script src="config.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="config.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>

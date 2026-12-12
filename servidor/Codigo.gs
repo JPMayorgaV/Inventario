@@ -20,7 +20,7 @@ const T = {
   Equipos: ['id','codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable',
     'unidad','fecha','notas','fotoId','stock','extras','creadoEn','creadoPor','actualizadoEn','actualizadoPor','rev','eliminado','cantidad'],
   Movimientos: ['id','fecha','equipoId','codigo','nombre','tipo','motivo','cantidad','saldo','contraparte',
-    'destino','notas','firmaId','registradoPor','registradoEn','anulado','registradoDev'],
+    'destino','notas','firmaId','registradoPor','registradoEn','anulado','registradoDev','ids'],
   Dispositivos: ['deviceId','nombre','telefono','estado','solicitado','ultimoUso'],
   Config: ['clave','valor'],
   Historial: ['fecha','opId','persona','accion','equipoId','codigo','nombre','detalle']
@@ -245,7 +245,7 @@ function recalcular(mv, eq, e) {
   });
   escribir(eq, e, { stock: String(s) });
 }
-const MOV_EDIT = ['fecha','tipo','motivo','cantidad','contraparte','destino','notas','anulado'];
+const MOV_EDIT = ['fecha','tipo','motivo','cantidad','contraparte','destino','notas','anulado','ids'];
 
 function push(req, dev) {
   const ops = Array.isArray(req.ops) ? req.ops.slice(0, 50) : [];
@@ -272,7 +272,7 @@ function push(req, dev) {
         const c2 = {}, cambios = [];
         MOV_EDIT.forEach(c => {
           if (!(c in data)) return;
-          let v = limpio(data[c], c === 'notas' ? 1000 : 200);
+          let v = limpio(data[c], c === 'notas' ? 1000 : c === 'ids' ? 8000 : 200);
           if (c === 'tipo') v = v === 'salida' ? 'salida' : 'entrada';
           if (c === 'cantidad') v = String(Math.abs(Number(v) || 0));
           if (c === 'anulado') v = v === 'SI' ? 'SI' : '';
@@ -292,7 +292,7 @@ function push(req, dev) {
         agregar(mv, { id: id, fecha: limpio(data.fecha, 20) || ahora(), equipoId: e.id, codigo: e.codigo, nombre: e.nombre, tipo: tipo,
           motivo: limpio(data.motivo, 60), cantidad: String(cant), saldo: String(saldo), contraparte: limpio(data.contraparte, 120),
           destino: limpio(data.destino, 200), notas: limpio(data.notas, 1000), firmaId: limpio(data.firmaId, 100),
-          registradoPor: dev.nombre, registradoEn: ahora(), registradoDev: dev.deviceId });
+          registradoPor: dev.nombre, registradoEn: ahora(), registradoDev: dev.deviceId, ids: limpio(data.ids, 8000) });
         escribir(eq, e, { stock: String(saldo) });
         log(opId, tipo, e, (data.motivo || '') + ' ' + cant + (data.contraparte ? ' · ' + data.contraparte : ''));
       } else if (op.kind === 'set' || (op.kind === 'update' && (!cur || cur.eliminado === 'SI'))) {

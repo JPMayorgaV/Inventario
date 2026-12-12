@@ -317,7 +317,7 @@ function renderEq() {
   const q = norm($('q').value), c = $('fCat').value, u = $('fUbi').value;
   const codes = {}; for (const i of items) { const k = String(i.codigo || '').trim().toUpperCase(); if (k) codes[k] = (codes[k] || 0) + 1; }
   const vis = items.filter(i => (!c || i.categoria === c) && (!u || i.ubicacion === u) &&
-    (!q || norm([i.nombre, i.marca, i.modelo, i.codigo, i.serie, i.responsable, i.ubicacion, i.notas, i.extras].join(' ')).includes(q)))
+    (!q || norm([i.nombre, i.marca, i.modelo, i.codigo, i.serie, i.responsable, i.ubicacion, i.notas, i.extras, idsEnStock(i.id).join(' ')].join(' ')).includes(q)))
     .sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es') || String(a.codigo || '').localeCompare(String(b.codigo || ''), 'es', { numeric: true }));
   if (!items.length) { $('list').innerHTML = `<div class="empty"><h3 style="margin-bottom:6px">Aún no hay equipos</h3>Pulsa «Agregar equipo»: solo nombre y cantidad.</div>`; return; }
   if (!vis.length) { $('list').innerHTML = `<div class="empty">Ningún equipo coincide con la búsqueda.</div>`; return; }
@@ -344,13 +344,14 @@ function mvHTML(m, conNombre, saldo) {
     <span><span class="t ${sal ? 'outc' : 'in'}">${esc(titulo)}</span>${m._pend ? ' <span class="chip pend">⏳</span>' : ''}${m.motivo === 'Entrega definitiva' ? ' <span class="chip">📄 constancia</span>' : ''}
       ${conNombre ? `<span class="sub" style="color:var(--ink);font-weight:600">${esc(m.nombre || (byId(m.equipoId) || {}).nombre || '')}</span>` : ''}
       <span class="sub">${esc([fmtF(m.fecha), quien, m.destino].filter(Boolean).join(' · '))}</span>
+      ${m.ids ? `<span class="sub">ID: ${esc(splitIds(m.ids).join(', ').slice(0, 160))}</span>` : ''}
       <span class="sub">Registró: ${esc(m.registradoPor || '—')}</span></span>
     <span class="q ${sal ? 'outc' : 'in'}">${sal ? '−' : '+'}${esc(m.cantidad)}${saldo != null ? `<small>saldo ${esc(saldo)}</small>` : ''}</span></button>`;
 }
 function renderKx() {
   const q = norm($('kq').value), t = $('kTipo').value;
   const vis = movs.filter(m => (!t || m.tipo === t || m.motivo === t) &&
-    (!q || norm([m.nombre, (byId(m.equipoId) || {}).nombre, m.contraparte, m.destino, m.notas, m.registradoPor, m.motivo].join(' ')).includes(q))).slice().reverse();
+    (!q || norm([m.nombre, (byId(m.equipoId) || {}).nombre, m.contraparte, m.destino, m.notas, m.registradoPor, m.motivo, m.ids].join(' ')).includes(q))).slice().reverse();
   $('klist').innerHTML = vis.length ? vis.map(m => mvHTML(m, true)).join('') : `<div class="empty">No hay movimientos${q || t ? ' con ese filtro' : ' todavía'}.</div>`;
 }
 ['q','fCat','fUbi','kq','kTipo'].forEach(k => $(k).addEventListener(k === 'q' || k === 'kq' ? 'input' : 'change', render));
@@ -372,6 +373,8 @@ function showDet(id) {
   $('detChips').innerHTML = [it._pend ? '<span class="chip pend">⏳ por subir</span>' : '', it.estado ? `<span class="chip ${estCls(it.estado)}">${esc(it.estado)}</span>` : '', it.codigo ? `<span class="chip">${esc(it.codigo)}</span>` : ''].join('');
   $('detKv').innerHTML = campos().filter(c => c.show && !['estado','codigo','marca','modelo'].includes(c.k)).map(c => { const v = getVal(it, c.k); return v ? `<dt>${esc(c.l)}</dt><dd>${esc(c.k === 'fecha' ? fmtF(v) : v)}</dd>` : ''; }).join('') +
     (it.creadoPor ? `<dt>Registrado por</dt><dd>${esc(it.creadoPor)} · ${esc(fmtF(it.creadoEn))}</dd>` : '');
+  const enSt = idsEnStock(id);
+  $('detIds').innerHTML = enSt.length ? `<h3 class="sec">Unidades en bodega con ID (${enSt.length})</h3><div class="idchips">${enSt.map(v => `<span>${esc(v)}</span>`).join('')}</div>${it._stock > enSt.length ? `<div class="hint">${it._stock - enSt.length} unidad(es) sin ID</div>` : ''}` : '';
   const lista = movs.filter(m => m.equipoId === id);
   let s = 0; const saldos = lista.map(m => (s += (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0)));
   $('detKx').innerHTML = lista.length ? lista.map((m, i) => mvHTML(m, false, saldos[i])).reverse().join('') : '<p class="hint">Sin movimientos todavía.</p>';
@@ -383,6 +386,53 @@ $('detOut').addEventListener('click', () => openMovForm(detId, 'salida'));
 $('detEdit').addEventListener('click', () => { const it = byId(detId); if (it) openForm(it); });
 $('detDup').addEventListener('click', () => { const it = byId(detId); if (it) { closeDet(); openForm(null, it); } });
 $('detKx').addEventListener('click', e => { const b = e.target.closest('.mv'); if (b) openMv(b.dataset.mv); });
+
+/* ---------- unidades con ID: ＋ agrega una fila y la cantidad se suma sola ---------- */
+const splitIds = v => String(v || '').split(/\n/).map(x => x.trim()).filter(Boolean);
+function udsRender(box, ids) {
+  box.innerHTML = `<div class="uh"><b>ID de cada unidad</b><span class="hint"></span></div><div class="ul"></div><button type="button" class="uadd">＋ Agregar unidad</button>`;
+  (ids || []).forEach(v => udsAddRow(box, v, false));
+  udsCount(box);
+}
+function udsAddRow(box, v, focus) {
+  const ul = box.querySelector('.ul'), n = ul.children.length + 1;
+  const r = document.createElement('div'); r.className = 'ur';
+  r.innerHTML = `<span>${n}.</span><input placeholder="ID, código o n.º de serie" autocomplete="off" autocapitalize="characters" aria-label="ID de la unidad ${n}"><button type="button" aria-label="Quitar unidad ${n}">✕</button>`;
+  r.querySelector('input').value = v || '';
+  ul.appendChild(r); if (focus) r.querySelector('input').focus(); udsCount(box);
+}
+function udsGet(box) { return [...new Set([...box.querySelectorAll('.ur input')].map(i => i.value.trim()).filter(Boolean))]; }
+function udsCount(box) {
+  box.querySelectorAll('.ur span').forEach((sp, i) => sp.textContent = (i + 1) + '.');
+  const seen = {}; box.querySelectorAll('.ur input').forEach(i => { const v = i.value.trim(); i.classList.toggle('dupid', !!v && !!seen[v]); if (v) seen[v] = 1; });
+  const cant = $(box.dataset.cant), ids = udsGet(box);
+  if (ids.length) { cant.value = ids.length; cant.readOnly = true; } else cant.readOnly = false;
+  box.querySelector('.uh .hint').textContent = ids.length ? `${ids.length} unidad${ids.length > 1 ? 'es' : ''} → cantidad ${ids.length}` : 'opcional · la cantidad se suma sola';
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest) return;
+  const add = e.target.closest('.uds .uadd');
+  if (add) { const box = add.closest('.uds'), rows = box.querySelectorAll('.ur input'); const last = rows[rows.length - 1]; if (last && !last.value.trim()) last.focus(); else udsAddRow(box, '', true); return; }
+  const rm = e.target.closest('.uds .ur button');
+  if (rm) { const box = rm.closest('.uds'); rm.closest('.ur').remove(); udsCount(box); }
+});
+document.addEventListener('input', e => { const box = e.target.closest && e.target.closest('.uds'); if (box) udsCount(box); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.closest || !e.target.closest('.uds .ur')) return;
+  e.preventDefault(); const box = e.target.closest('.uds'), rows = [...box.querySelectorAll('.ur input')], i = rows.indexOf(e.target);
+  if (i === rows.length - 1) { if (e.target.value.trim()) udsAddRow(box, '', true); } else rows[i + 1].focus();
+});
+/* IDs que están en bodega: entradas suman, salidas restan */
+function idsEnStock(eqId) {
+  const set = new Set();
+  for (const m of movs) { if (m.equipoId !== eqId) continue; const ids = splitIds(m.ids); if (m.tipo === 'salida') ids.forEach(x => set.delete(x)); else ids.forEach(x => set.add(x)); }
+  return [...set];
+}
+function idsRepetidos(ids, exceptoEq) {
+  const out = [];
+  for (const it of items) { const st = new Set(idsEnStock(it.id)); for (const v of ids) if (st.has(v)) out.push(`${v} (ya está en «${it.nombre}»)`); }
+  return out;
+}
 
 /* ---------- formulario de equipo ---------- */
 let editing = null, photoBlob = null, photoUrl = null;
@@ -435,8 +485,8 @@ function showMatches() {
 $('nombre').addEventListener('input', () => { $('nombre').classList.remove('filled'); updLink(); showMatches(); });
 $('matchBox').addEventListener('click', e => {
   const b = e.target.closest('[data-sum]'); if (!b) return;
-  const cant = Math.max(1, parseInt($('cantidad').value, 10) || 1);
-  closeForm(); openMovForm(b.dataset.sum, 'entrada', cant);
+  const ids = udsGet($('fUds')), cant = ids.length || Math.max(1, parseInt($('cantidad').value, 10) || 1);
+  closeForm(); openMovForm(b.dataset.sum, 'entrada', cant, null, ids);
 });
 function setPrev(src) {
   const p = $('prev'); let n;
@@ -449,6 +499,7 @@ function openForm(it, copyFrom) {
   construirCampos(!it);
   $('dTitle').textContent = it ? 'Editar equipo' : copyFrom ? 'Nuevo equipo (copia)' : 'Nuevo equipo';
   $('cantWrap').hidden = !!it; $('keepRow').hidden = !!it; $('matchBox').hidden = true;
+  $('fUds').hidden = !!it; if (!it) udsRender($('fUds'), []); delete $('fMsg').dataset.ok;
   if (it) {
     $('nombre').value = it.nombre || '';
     for (const c of campos()) { setCampoVal(c, getVal(it, c.k)); const el = $('f_' + c.k); if (el) el.classList.remove('filled'); }
@@ -524,13 +575,16 @@ $('form').addEventListener('submit', async e => {
   for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; const v = el.value === '__add' ? '' : String(el.value).trim(); if (esExtra(c.k)) { if (v) extras[c.k] = v; } else data[c.k] = v; }
   const now = Date.now(); const nuevas = [];
   if (!editing) {
+    const rep = idsRepetidos(udsGet($('fUds')));
+    if (rep.length && !$('fMsg').dataset.ok) { $('fMsg').textContent = 'Estos ID ya están registrados: ' + rep.join(', ') + '. Toca Guardar otra vez para registrar igual.'; $('fMsg').dataset.ok = '1'; return; }
     if (Object.keys(extras).length) data.extras = JSON.stringify(extras);
     if (!data.codigo) data.codigo = nextCode();
     data.fotoId = '';
     const id = uid('eq_');
     nuevas.push({ opId: uid('op_'), t: now, kind: 'set', id, data, photo: photoBlob || null });
-    const cant = Math.max(0, parseInt($('cantidad').value, 10) || 0);
-    if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), fecha: nowLocal().replace('T', ' ') } });
+    const ids = udsGet($('fUds'));
+    const cant = ids.length || Math.max(0, parseInt($('cantidad').value, 10) || 0);
+    if (cant > 0) nuevas.push({ opId: uid('op_'), t: now + 1, kind: 'mov', id: uid('mv_'), data: { equipoId: id, tipo: 'entrada', motivo: 'Inventario inicial', cantidad: String(cant), ids: ids.join('\n'), fecha: nowLocal().replace('T', ' ') } });
     const ult = Object.assign({}, data); if (Object.keys(extras).length) ult.extras = JSON.stringify(extras); LS.set('ultimo', ult);
   } else if (ops.find(o => o.kind === 'set' && o.id === editing.id)) {
     /* equipo que todavía no se sube: se corrige el mismo registro pendiente */
@@ -568,9 +622,10 @@ $('delYes').addEventListener('click', async () => {
 
 /* ---------- entradas y salidas ---------- */
 let movEq = null, movTipo = 'entrada', firmaOk = false, movEdit = null;
-function openMovForm(eqId, tipo, cant, editM) {
+function openMovForm(eqId, tipo, cant, editM, ids) {
   const it = byId(eqId); if (!it) return;
-  movEq = eqId; movEdit = editM || null; $('mMsg').textContent = '';
+  movEq = eqId; movEdit = editM || null; $('mMsg').textContent = ''; delete $('mMsg').dataset.ok;
+  udsRender($('mUds'), ids || (editM ? splitIds(editM.ids) : []));
   $('mCant').value = cant || 1; $('mCon').value = ''; $('mDes').value = ''; $('mNotas').value = ''; $('mFecha').value = nowLocal();
   setTipo(tipo || 'entrada');
   if (movEdit) {
@@ -590,6 +645,12 @@ function setTipo(t) {
   $('mConL').textContent = t === 'entrada' ? 'Recibido de (persona o proveedor)' : 'Entregado a (quién recibe)';
   $('mDesL').textContent = t === 'entrada' ? 'Lugar donde se guarda' : 'Destino / proyecto';
   $('mStk').textContent = `Stock actual: ${it._stock ?? 0} ${it.unidad || 'unidades'}`;
+  const disp = (t === 'salida' && !movEdit) ? idsEnStock(movEq) : [];
+  $('mDisp').hidden = !disp.length; $('mUds').hidden = !!disp.length;
+  if (disp.length) {
+    $('mDisp').innerHTML = `<div class="uh"><b>¿Cuáles salen?</b> <span class="hint">marca los ID · la cantidad se cuenta sola</span></div><div class="dl">${disp.map(v => `<label><input type="checkbox" value="${esc(v)}"> ${esc(v)}</label>`).join('')}</div><button type="button" id="mAll" style="min-height:36px;font-size:14px">Marcar todos</button>`;
+    $('mCant').readOnly = false;
+  } else udsCount($('mUds'));
   $('mSave').textContent = t === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
   motivoUI();
 }
@@ -600,6 +661,8 @@ function motivoUI() {
   if (ent) { setTimeout(initFirma, 30); $('mSave').textContent = 'Registrar entrega y generar constancia'; }
   else $('mSave').textContent = movTipo === 'entrada' ? 'Registrar entrada' : 'Registrar salida';
 }
+$('mDisp').addEventListener('change', () => { const n = $('mDisp').querySelectorAll('input:checked').length; if (n) { $('mCant').value = n; $('mCant').readOnly = true; } else $('mCant').readOnly = false; });
+$('mDisp').addEventListener('click', e => { if (e.target.id !== 'mAll') return; const cb = $('mDisp').querySelectorAll('input'); const todos = [...cb].every(c => c.checked); cb.forEach(c => c.checked = !todos); $('mDisp').dispatchEvent(new Event('change')); });
 $('mIn').addEventListener('click', () => setTipo('entrada'));
 $('mOut').addEventListener('click', () => setTipo('salida'));
 $('mMot').addEventListener('change', motivoUI);
@@ -629,9 +692,14 @@ $('mForm').addEventListener('submit', async e => {
   const cant = parseInt($('mCant').value, 10);
   if (!(cant > 0)) { $('mMsg').textContent = 'Escribe una cantidad mayor que 0.'; return; }
   const motivo = $('mMot').value, con = $('mCon').value.trim();
+  const ids = !$('mDisp').hidden ? [...$('mDisp').querySelectorAll('input:checked')].map(c => c.value) : udsGet($('mUds'));
+  if (movTipo === 'entrada' && !movEdit && ids.length && !$('mMsg').dataset.ok) {
+    const rep = idsRepetidos(ids);
+    if (rep.length) { $('mMsg').textContent = 'Estos ID ya están en bodega: ' + rep.join(', ') + '. Toca de nuevo para registrar igual.'; $('mMsg').dataset.ok = '1'; return; }
+  }
   if (movTipo === 'salida' && motivo === 'Entrega definitiva' && !con) { $('mMsg').textContent = 'Para la constancia escribe a quién se entrega.'; $('mCon').focus(); return; }
   if (movEdit) {
-    const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim() };
+    const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), ids: ids.join('\n') };
     const data = {}; for (const k of Object.keys(nuevo)) if (String(nuevo[k]) !== String(m[k] ?? '')) data[k] = nuevo[k];
     const pend = ops.find(o => o.kind === 'mov' && o.id === m.id);
     if (pend) { Object.assign(pend.data, nuevo); await putOp(pend); render(); syncUI(); sync(); }
@@ -644,7 +712,7 @@ $('mForm').addEventListener('submit', async e => {
   if (!$('firmaBox').hidden && firmaOk) firma = await new Promise(ok => $('firma').toBlob(ok, 'image/jpeg', 0.85));
   const id = uid('mv_');
   const op = { opId: uid('op_'), t: Date.now(), kind: 'mov', id, photo: firma, photoField: 'firmaId',
-    data: { equipoId: it.id, tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), fecha: ($('mFecha').value || nowLocal()).replace('T', ' '), firmaId: '' } };
+    data: { equipoId: it.id, tipo: movTipo, motivo, cantidad: String(cant), ids: ids.join('\n'), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim(), fecha: ($('mFecha').value || nowLocal()).replace('T', ' '), firmaId: '' } };
   await putOp(op);
   closeMov(); render(); syncUI(); sync();
   if (motivo === 'Entrega definitiva') openMv(id);
@@ -665,6 +733,7 @@ function openMv(id) {
       ${it.codigo || m.codigo ? `<dt>Código</dt><dd>${esc(it.codigo || m.codigo)}</dd>` : ''}
       ${it.serie ? `<dt>N.º de serie</dt><dd>${esc(it.serie)}</dd>` : ''}
       <dt>Cantidad</dt><dd><b>${esc(m.cantidad)}</b> ${esc(it.unidad || '')}</dd>
+      ${m.ids ? `<dt>ID de las unidades</dt><dd>${esc(splitIds(m.ids).join(', '))}</dd>` : ''}
       <dt>Motivo</dt><dd>${esc(m.motivo || (sal ? 'Salida' : 'Entrada'))}</dd>
       <dt>${sal ? 'Entregado por' : 'Recibido por'}</dt><dd>${esc(m.registradoPor || me)}</dd>
       ${m.contraparte ? `<dt>${sal ? 'Recibido por' : 'Entregado por'}</dt><dd>${esc(m.contraparte)}</dd>` : ''}
@@ -685,7 +754,7 @@ function consTexto() {
     'N.º ' + String(m.id).replace(/^mv_/, '').toUpperCase(), 'Fecha: ' + fmtF(m.fecha),
     'Equipo: ' + (it.nombre || m.nombre || '') + (it.marca || it.modelo ? ' — ' + [it.marca, it.modelo].filter(Boolean).join(' ') : ''),
     it.codigo ? 'Código: ' + it.codigo : '', it.serie ? 'Serie: ' + it.serie.replace(/\n/g, ', ') : '',
-    'Cantidad: ' + m.cantidad + ' ' + (it.unidad || ''), 'Motivo: ' + (m.motivo || ''),
+    'Cantidad: ' + m.cantidad + ' ' + (it.unidad || ''), m.ids ? 'ID: ' + splitIds(m.ids).join(', ') : '', 'Motivo: ' + (m.motivo || ''),
     (sal ? 'Entregado por: ' : 'Recibido por: ') + (m.registradoPor || me),
     m.contraparte ? (sal ? 'Recibido por: ' : 'Entregado por: ') + m.contraparte : '',
     m.destino ? 'Destino: ' + m.destino : '', m.notas ? 'Observaciones: ' + m.notas : ''].filter(Boolean).join('\n');
@@ -718,9 +787,9 @@ $('copyCsv').addEventListener('click', async () => {
   let txt;
   if (tab === 'eq') {
     const cs = campos().filter(c => c.show);
-    txt = [['Nombre','Stock', ...cs.map(c => c.l)].join('\t'), ...items.map(i => [i.nombre, i._stock, ...cs.map(c => getVal(i, c.k))].map(clean).join('\t'))].join('\n');
+    txt = [['Nombre','Stock','ID en bodega', ...cs.map(c => c.l)].join('\t'), ...items.map(i => [i.nombre, i._stock, idsEnStock(i.id).join(', '), ...cs.map(c => getVal(i, c.k))].map(clean).join('\t'))].join('\n');
   } else {
-    const cols = [['fecha','Fecha'],['nombre','Equipo'],['tipo','Tipo'],['motivo','Motivo'],['cantidad','Cantidad'],['contraparte','Entregado a / Recibido de'],['destino','Destino'],['registradoPor','Registró'],['notas','Observaciones']];
+    const cols = [['fecha','Fecha'],['nombre','Equipo'],['tipo','Tipo'],['motivo','Motivo'],['cantidad','Cantidad'],['contraparte','Entregado a / Recibido de'],['destino','Destino'],['ids','ID'],['registradoPor','Registró'],['notas','Observaciones']];
     txt = [cols.map(c => c[1]).join('\t'), ...movs.slice().reverse().map(m => cols.map(([k]) => clean(k === 'nombre' ? (m.nombre || (byId(m.equipoId) || {}).nombre) : m[k])).join('\t'))].join('\n');
   }
   try { await navigator.clipboard.writeText(txt); $('copyMsg').textContent = 'Copiado. Pega en Excel o Google Sheets.'; }
