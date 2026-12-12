@@ -218,6 +218,20 @@ function stockDe(mv, id) {
     .reduce((s, m) => s + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0), 0);
 }
 
+/* Recalcula los saldos del Kardex de un equipo (después de editar o anular un movimiento) */
+function recalcular(mv, eq, e) {
+  const lista = mv.rows.filter(m => m.equipoId === e.id)
+    .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn).localeCompare(String(b.registradoEn)));
+  let s = 0;
+  lista.forEach(m => {
+    if (m.anulado !== 'SI') s += (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0);
+    const nuevo = m.anulado === 'SI' ? '' : String(s);
+    if (String(m.saldo) !== nuevo) escribir(mv, m, { saldo: nuevo });
+  });
+  escribir(eq, e, { stock: String(s) });
+}
+const MOV_EDIT = ['fecha','tipo','motivo','cantidad','contraparte','destino','notas','anulado'];
+
 function push(req, dev) {
   const ops = Array.isArray(req.ops) ? req.ops.slice(0, 50) : [];
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
@@ -235,7 +249,24 @@ function push(req, dev) {
       const data = op.data || {};
       let cur = byId[id], aviso = '';
 
-      if (op.kind === 'mov') {
+      if (op.kind === 'movEdit') {
+        if (dev.estado !== 'admin') { res.push({ opId: opId, ok: false, error: 'solo el administrador puede editar movimientos' }); continue; }
+        const m = mv.rows.find(x => x.id === id);
+        if (!m) { res.push({ opId: opId, ok: false, error: 'movimiento no existe' }); continue; }
+        const c2 = {}, cambios = [];
+        MOV_EDIT.forEach(c => {
+          if (!(c in data)) return;
+          let v = limpio(data[c], c === 'notas' ? 1000 : 200);
+          if (c === 'tipo') v = v === 'salida' ? 'salida' : 'entrada';
+          if (c === 'cantidad') v = String(Math.abs(Number(v) || 0));
+          if (c === 'anulado') v = v === 'SI' ? 'SI' : '';
+          if (String(m[c] || '') !== v) { cambios.push(c + ': «' + (m[c] || '') + '» → «' + v + '»'); c2[c] = v; }
+        });
+        escribir(mv, m, c2);
+        const e = byId[m.equipoId];
+        if (e) recalcular(mv, eq, e);
+        log(opId, c2.anulado === 'SI' ? 'anular movimiento' : 'editar movimiento', e, cambios.join('; '));
+      } else if (op.kind === 'mov') {
         const e = byId[data.equipoId];
         if (!e) { res.push({ opId: opId, ok: false, error: 'equipo no existe' }); continue; }
         const cant = Math.abs(Number(data.cantidad) || 0);

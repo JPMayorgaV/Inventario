@@ -144,6 +144,14 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 .cf .tg label{display:flex;gap:6px;align-items:center;white-space:nowrap}
 .cf .tg input{width:18px;height:18px;accent-color:var(--acc)}
 
+.cf .lista{grid-column:1/-1}
+.cf .lista textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px 8px;margin-top:2px}
+.uso{background:var(--tint);border-radius:8px;padding:8px;margin-top:6px;display:grid;gap:6px}
+.usorow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;font-size:14px}
+.usorow select{min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.addop{display:flex;gap:6px;margin-top:6px}
+.addop input{flex:1;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px}
+.addop button{min-height:40px}
 /* Pantalla de acceso */
 #gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:var(--sea);color:#fff}
 #gate .box{width:100%;max-width:440px}
@@ -345,6 +353,9 @@ h3.sec{font-size:17px;margin:18px 0 8px}
     <div class="top"><span class="hint" id="consPend"></span><button type="button" id="consClose">Cerrar</button></div>
     <div class="cons" id="cons"></div>
     <div class="links" style="margin-top:12px"><button type="button" class="pri" id="consShare">Compartir constancia</button></div>
+    <div id="consAdm" hidden class="links" style="margin-top:8px"><button type="button" id="consEdit">✏️ Editar movimiento</button><button type="button" class="del" id="consAnu">Anular movimiento</button></div>
+    <div id="anuConf" class="warnbox" hidden>¿Anular este movimiento? Se quita del stock y del Kardex de todos, pero queda registrado en la hoja (columna «anulado») y en el Historial.
+      <div style="display:flex;gap:8px;margin-top:8px"><button type="button" id="anuYes" class="del">Sí, anular</button><button type="button" id="anuNo">Cancelar</button></div></div>
     <div class="hint" id="consMsg" style="margin-top:6px"></div>
   </div>
 </div>
@@ -353,7 +364,7 @@ h3.sec{font-size:17px;margin:18px 0 8px}
 <div class="ov" id="cfg" hidden role="dialog" aria-modal="true" aria-labelledby="cfgT">
   <div class="dlg">
     <div class="top"><h2 id="cfgT">Campos del equipo</h2><button type="button" id="cfgClose">Cerrar</button></div>
-    <p class="hint" style="margin-top:0">Ordena con ↑ ↓, cambia el nombre, y elige qué se muestra y qué se pide al registrar un equipo nuevo. «Nombre» y «Cantidad» siempre se piden. Al guardar se actualiza en todos los teléfonos.</p>
+    <p class="hint" style="margin-top:0">Ordena con ↑ ↓, cambia el nombre, y elige qué se muestra, qué se pide al registrar un equipo nuevo y qué campos son lista desplegable. «Nombre» y «Cantidad» siempre se piden. Al guardar se actualiza en todos los teléfonos.</p>
     <div id="cfgList"></div>
     <div class="links" style="margin-top:10px"><input id="cfgNew" placeholder="Nombre del campo nuevo" style="flex:1 1 180px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px"><button type="button" id="cfgAdd">+ Agregar campo</button></div>
     <div class="act"><button type="button" id="cfgReset">Restablecer</button><div><button type="button" class="pri" id="cfgSave">Guardar para todos</button></div></div>

@@ -9,12 +9,13 @@ const MOTIVOS = {
   entrada: ['Ingreso adicional','Compra','Donación','Encontrado / recuperado','Devolución de préstamo','Ajuste de inventario'],
   salida: ['Préstamo','Entrega definitiva','Uso / consumo','Baja (daño o pérdida)','Ajuste de inventario']
 };
+const DEF_OPS = { categoria: ['Tecnología','Herramientas','Equipos dañados'], estado: ESTADOS };
 const DEF_CAMPOS = [
   { k: 'categoria', l: 'Categoría' }, { k: 'marca', l: 'Marca' }, { k: 'modelo', l: 'Modelo' },
   { k: 'serie', l: 'Números de serie (uno por línea)' }, { k: 'codigo', l: 'Código de inventario' },
   { k: 'estado', l: 'Estado' }, { k: 'ubicacion', l: 'Ubicación' }, { k: 'responsable', l: 'Responsable' },
   { k: 'unidad', l: 'Unidad (unidades, cajas, rollos…)' }, { k: 'fecha', l: 'Fecha de adquisición' }, { k: 'notas', l: 'Notas' }
-].map(c => Object.assign({ show: true, alta: false }, c));
+].map(c => Object.assign({ show: true, alta: false, tipo: DEF_OPS[c.k] ? 'lista' : 'texto', ops: (DEF_OPS[c.k] || []).slice() }, c));
 const estCls = e => e==='Operativo'?'e-ok':e==='Prestado / en uso'?'e-uso':(e==='En reparación'||e==='Dañado')?'e-rep':'e-baja';
 const foto = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w600';
 const imgTag = (src, cls) => src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${cls ? `class="${cls}"` : ''} onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'Foto sin cargar'}))">` : `<span class="ph">Sin foto</span>`;
@@ -80,7 +81,7 @@ function setEstado(e) { if (e && e !== estado) { estado = e; guardarIdentidad();
 function recibir(r) {
   if (r.items) { server.items = r.items; LS.set('items', r.items); }
   if (r.movs) { server.movs = r.movs; LS.set('movs', r.movs); }
-  if (r.config) { server.config = r.config; LS.set('config', r.config); }
+  if (r.config && !LS.get('cfgDirty', false)) { server.config = r.config; LS.set('config', r.config); }
 }
 
 /* ---------- pantalla de acceso ---------- */
@@ -138,11 +139,50 @@ function getVal(it, k) { if (!it) return ''; if (esExtra(k)) { try { return (JSO
 function campoHTML(c) {
   const id = 'f_' + c.k, lab = `<label for="${id}">${esc(c.l)}</label>`;
   let inp;
-  if (c.k === 'estado') inp = `<select id="${id}">${ESTADOS.map(e => `<option>${esc(e)}</option>`).join('')}</select>`;
+  if (c.tipo === 'lista') {
+    inp = `<select id="${id}" data-lista="${esc(c.k)}">${opcionesHTML(c, '')}</select>` +
+      (estado === 'admin' ? `<div class="addop" id="add_${esc(c.k)}" hidden><input placeholder="Nueva opción" aria-label="Nueva opción para ${esc(c.l)}"><button type="button" data-addop="${esc(c.k)}">Agregar</button></div>` : '');
+  }
   else if (c.k === 'fecha') inp = `<input id="${id}" type="date">`;
   else if (c.k === 'serie' || c.k === 'notas') inp = `<textarea id="${id}"></textarea>`;
   else inp = `<input id="${id}" ${['categoria','marca','modelo','ubicacion','responsable','unidad'].includes(c.k) ? `list="dl_${c.k}"` : ''} autocomplete="off">`;
   return `<div class="f ${c.k === 'serie' || c.k === 'notas' ? 'full' : ''}">${lab}${inp}</div>`;
+}
+
+function opcionesHTML(c, actual) {
+  const ops = (c.ops || []).filter(Boolean);
+  const extra = actual && !ops.includes(actual) ? [actual] : [];
+  return `<option value="">— Elegir —</option>` + [...ops, ...extra].map(o => `<option${o === actual ? ' selected' : ''}>${esc(o)}</option>`).join('') +
+    (estado === 'admin' ? `<option value="__add">＋ Agregar opción…</option>` : '');
+}
+function setCampoVal(c, v) {
+  const el = $('f_' + c.k); if (!el) return;
+  if (c.tipo === 'lista') el.innerHTML = opcionesHTML(c, v);
+  el.value = v || '';
+}
+/* el administrador agrega opciones desde el mismo formulario */
+document.addEventListener('change', e => {
+  const sel = e.target.closest && e.target.closest('select[data-lista]'); if (!sel) return;
+  const box = $('add_' + sel.dataset.lista); if (!box) return;
+  if (sel.value === '__add') { sel.value = ''; box.hidden = false; box.querySelector('input').focus(); }
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-addop]'); if (!b) return;
+  const k = b.dataset.addop, box = $('add_' + k), v = box.querySelector('input').value.trim(); if (!v) return;
+  const cs = campos(), c = cs.find(x => x.k === k); if (!c) return;
+  if (!c.ops.includes(v)) c.ops.push(v);
+  guardarCampos(cs);
+  setCampoVal(c, v); box.querySelector('input').value = ''; box.hidden = true;
+});
+function guardarCampos(cs) {
+  const valor = cs.map(c => ({ k: c.k, l: c.l, show: !!c.show, alta: !!c.alta, tipo: c.tipo || 'texto', ops: c.tipo === 'lista' ? (c.ops || []).filter(Boolean) : [] }));
+  server.config = Object.assign({}, server.config, { campos: valor }); LS.set('config', server.config); LS.set('cfgDirty', true);
+  subirConfig();
+}
+async function subirConfig() {
+  if (!LS.get('cfgDirty', false) || estado !== 'admin') return true;
+  try { const r = await api('setConfig', { clave: 'campos', valor: server.config.campos }, 30000); LS.set('cfgDirty', false); recibir({ config: r.config }); return true; }
+  catch { return false; }
 }
 
 /* ---------- unir servidor + pendientes ---------- */
@@ -151,6 +191,7 @@ function merge() {
   const mv = server.movs.filter(m => m.anulado !== 'SI').map(m => Object.assign({}, m));
   for (const o of ops) {
     if (o.kind === 'delete') { map.delete(o.id); continue; }
+    if (o.kind === 'movEdit') { const m = mv.find(x => x.id === o.id); if (m) Object.assign(m, o.data, { _pend: true }); continue; }
     if (o.kind === 'mov') {
       const m = Object.assign({ id: o.id, registradoPor: me, _pend: true }, o.data);
       if (o.photo) { if (!opUrls.has(o.opId)) opUrls.set(o.opId, URL.createObjectURL(o.photo)); m._firma = opUrls.get(o.opId); }
@@ -161,7 +202,7 @@ function merge() {
     if (o.photo) { if (!opUrls.has(o.opId)) opUrls.set(o.opId, URL.createObjectURL(o.photo)); base._img = opUrls.get(o.opId); }
     map.set(o.id, base);
   }
-  movs = mv.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn || '').localeCompare(String(b.registradoEn || '')));
+  movs = mv.filter(m => m.anulado !== 'SI').sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.registradoEn || '').localeCompare(String(b.registradoEn || '')));
   const st = {}, hay = new Set();
   for (const m of movs) { hay.add(m.equipoId); st[m.equipoId] = (st[m.equipoId] || 0) + (m.tipo === 'salida' ? -1 : 1) * (Number(m.cantidad) || 0); }
   items = [...map.values()].map(i => Object.assign(i, { _stock: hay.has(i.id) ? st[i.id] : (Number(i.cantidad) || 0) }));
@@ -210,10 +251,11 @@ async function sync() {
     }
     if (!lastErr) { justSynced = true; setTimeout(() => { justSynced = false; syncUI(); }, 5000); }
   } catch (err) { lastErr = err.message || 'error'; if (err.code === 'no_autorizado') lastErr = 'este teléfono ya no tiene acceso'; }
-  finally { syncing = false; syncUI(); if (avisos.length) note(avisos.join(' ')); }
+  finally { syncing = false; syncUI(); if (avisos.length) note(avisos.join(' ')); subirConfig(); }
 }
 async function refresh(quiet) {
   if (!API || syncing || !okUser()) return;
+  if (LS.get('cfgDirty', false)) await subirConfig();
   try { const r = await api('list', {}, 30000); recibir(r); setEstado(r.estado); render(); online = true; if (!quiet) { justSynced = true; syncUI(); setTimeout(() => { justSynced = false; syncUI(); }, 4000); } }
   catch (err) { if (!quiet) { lastErr = ops.length ? err.message : ''; syncUI(); } }
   if (ops.length) sync();
@@ -343,12 +385,12 @@ $('keep').checked = LS.get('keep', false);
 $('keep').addEventListener('change', () => { LS.set('keep', $('keep').checked); if (!editing) fillNew($('keep').checked ? LS.get('ultimo', null) : null); });
 function fillNew(src) {
   $('nombre').value = ''; $('nombre').classList.remove('filled'); $('cantidad').value = 1;
-  for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; el.value = ''; el.classList.remove('filled'); }
-  if ($('f_estado')) $('f_estado').value = 'Operativo';
+  for (const c of campos()) { setCampoVal(c, ''); const el = $('f_' + c.k); if (el) el.classList.remove('filled'); }
+  if ($('f_estado')) setCampoVal(campos().find(c => c.k === 'estado'), 'Operativo');
   if ($('f_codigo')) $('f_codigo').value = nextCode();
   if (src) {
     if (src.nombre) { $('nombre').value = src.nombre; $('nombre').classList.add('filled'); }
-    for (const c of campos()) { if (KEEP_NO.includes(c.k)) continue; const el = $('f_' + c.k), v = getVal(src, c.k); if (el && v) { el.value = v; el.classList.add('filled'); } }
+    for (const c of campos()) { if (KEEP_NO.includes(c.k)) continue; const el = $('f_' + c.k), v = getVal(src, c.k); if (el && v) { setCampoVal(c, v); el.classList.add('filled'); } }
   }
   updLink(); showMatches();
 }
@@ -385,7 +427,7 @@ function openForm(it, copyFrom) {
   $('cantWrap').hidden = !!it; $('keepRow').hidden = !!it; $('matchBox').hidden = true;
   if (it) {
     $('nombre').value = it.nombre || '';
-    for (const c of campos()) { const el = $('f_' + c.k); if (el) { el.value = getVal(it, c.k); el.classList.remove('filled'); } }
+    for (const c of campos()) { setCampoVal(c, getVal(it, c.k)); const el = $('f_' + c.k); if (el) el.classList.remove('filled'); }
   } else fillNew(copyFrom || ($('keep').checked ? LS.get('ultimo', null) : null));
   if (copyFrom) $('cantidad').value = 1;
   setPrev(it ? (it._img || (it.fotoId ? foto(it.fotoId) : null)) : null);
@@ -455,7 +497,7 @@ $('form').addEventListener('submit', async e => {
   const nombre = $('nombre').value.trim().replace(/\s+/g, ' ');
   if (!nombre) { $('fMsg').textContent = 'Falta el nombre.'; $('nombre').focus(); return; }
   const data = { nombre }, extras = {};
-  for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; const v = String(el.value).trim(); if (esExtra(c.k)) { if (v) extras[c.k] = v; } else data[c.k] = v; }
+  for (const c of campos()) { const el = $('f_' + c.k); if (!el) continue; const v = el.value === '__add' ? '' : String(el.value).trim(); if (esExtra(c.k)) { if (v) extras[c.k] = v; } else data[c.k] = v; }
   const now = Date.now(); const nuevas = [];
   if (!editing) {
     if (Object.keys(extras).length) data.extras = JSON.stringify(extras);
@@ -492,18 +534,25 @@ $('delYes').addEventListener('click', async () => {
 });
 
 /* ---------- entradas y salidas ---------- */
-let movEq = null, movTipo = 'entrada', firmaOk = false;
-function openMovForm(eqId, tipo, cant) {
+let movEq = null, movTipo = 'entrada', firmaOk = false, movEdit = null;
+function openMovForm(eqId, tipo, cant, editM) {
   const it = byId(eqId); if (!it) return;
-  movEq = eqId; $('mMsg').textContent = '';
+  movEq = eqId; movEdit = editM || null; $('mMsg').textContent = '';
   $('mCant').value = cant || 1; $('mCon').value = ''; $('mDes').value = ''; $('mNotas').value = ''; $('mFecha').value = nowLocal();
   setTipo(tipo || 'entrada');
+  if (movEdit) {
+    const m = movEdit;
+    if (!MOTIVOS[m.tipo].includes(m.motivo) && m.motivo) $('mMot').insertAdjacentHTML('afterbegin', `<option>${esc(m.motivo)}</option>`);
+    $('mMot').value = m.motivo || ''; $('mCant').value = m.cantidad; $('mCon').value = m.contraparte || ''; $('mDes').value = m.destino || ''; $('mNotas').value = m.notas || '';
+    $('mFecha').value = String(m.fecha || '').replace(' ', 'T').slice(0, 16);
+    $('mT').textContent = 'Editar movimiento · ' + (it.nombre || ''); $('firmaBox').hidden = true; $('mSave').textContent = 'Guardar cambios';
+  }
   $('mov').hidden = false; document.body.style.overflow = 'hidden';
 }
 function setTipo(t) {
   movTipo = t; const it = byId(movEq) || {};
   $('mIn').setAttribute('aria-pressed', t === 'entrada'); $('mOut').setAttribute('aria-pressed', t === 'salida');
-  $('mT').textContent = (t === 'entrada' ? 'Entrada · ' : 'Salida · ') + (it.nombre || '');
+  $('mT').textContent = (movEdit ? 'Editar movimiento · ' : t === 'entrada' ? 'Entrada · ' : 'Salida · ') + (it.nombre || '');
   $('mMot').innerHTML = MOTIVOS[t].map(m => `<option>${esc(m)}</option>`).join('');
   $('mConL').textContent = t === 'entrada' ? 'Recibido de (persona o proveedor)' : 'Entregado a (quién recibe)';
   $('mDesL').textContent = t === 'entrada' ? 'Lugar donde se guarda' : 'Destino / proyecto';
@@ -512,6 +561,7 @@ function setTipo(t) {
   motivoUI();
 }
 function motivoUI() {
+  if (movEdit) { $('firmaBox').hidden = true; $('mSave').textContent = 'Guardar cambios'; return; }
   const ent = $('mMot').value === 'Entrega definitiva';
   $('firmaBox').hidden = !ent;
   if (ent) { setTimeout(initFirma, 30); $('mSave').textContent = 'Registrar entrega y generar constancia'; }
@@ -547,6 +597,12 @@ $('mForm').addEventListener('submit', async e => {
   if (!(cant > 0)) { $('mMsg').textContent = 'Escribe una cantidad mayor que 0.'; return; }
   const motivo = $('mMot').value, con = $('mCon').value.trim();
   if (movTipo === 'salida' && motivo === 'Entrega definitiva' && !con) { $('mMsg').textContent = 'Para la constancia escribe a quién se entrega.'; $('mCon').focus(); return; }
+  if (movEdit) {
+    const m = movEdit, nuevo = { fecha: ($('mFecha').value || '').replace('T', ' '), tipo: movTipo, motivo, cantidad: String(cant), contraparte: con, destino: $('mDes').value.trim(), notas: $('mNotas').value.trim() };
+    const data = {}; for (const k of Object.keys(nuevo)) if (String(nuevo[k]) !== String(m[k] ?? '')) data[k] = nuevo[k];
+    if (Object.keys(data).length) { await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data }); render(); syncUI(); sync(); }
+    movEdit = null; closeMov(); return;
+  }
   if (movTipo === 'salida' && cant > it._stock && !$('mMsg').dataset.ok) { $('mMsg').textContent = `Solo hay ${it._stock} en stock. Toca de nuevo para registrar igual.`; $('mMsg').dataset.ok = '1'; return; }
   delete $('mMsg').dataset.ok;
   let firma = null;
@@ -582,6 +638,7 @@ function openMv(id) {
     </dl>
     ${firmaSrc ? `<div style="font-size:13px;color:#555">Firma de quien recibe</div><img class="sig" src="${esc(firmaSrc)}" alt="Firma" referrerpolicy="no-referrer">` : ent ? '<div style="font-size:13px;color:#555;margin-top:14px">Firma: ______________________</div>' : ''}`;
   $('consPend').textContent = m._pend ? '⏳ Guardada en el teléfono, se sube al sincronizar' : '';
+  $('consAdm').hidden = estado !== 'admin'; $('anuConf').hidden = true;
   $('consShare').textContent = ent ? 'Compartir constancia' : 'Compartir';
   $('consMsg').textContent = '';
   $('consOv').hidden = false; document.body.style.overflow = 'hidden';
@@ -607,6 +664,14 @@ $('consShare').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(text); $('consMsg').textContent = 'Constancia copiada. Pégala en WhatsApp o correo.'; }
   catch { $('consMsg').textContent = 'Haz una captura de pantalla para compartirla.'; }
 });
+$('consEdit').addEventListener('click', () => { const m = consMv; if (!m) return; $('consOv').hidden = true; openMovForm(m.equipoId, m.tipo, null, Object.assign({}, m)); });
+$('consAnu').addEventListener('click', () => { $('anuConf').hidden = false; });
+$('anuNo').addEventListener('click', () => { $('anuConf').hidden = true; });
+$('anuYes').addEventListener('click', async () => {
+  const m = consMv; if (!m) return;
+  await putOp({ opId: uid('op_'), t: Date.now(), kind: 'movEdit', id: m.id, data: { anulado: 'SI' } });
+  $('consOv').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; render(); syncUI(); sync();
+});
 $('consClose').addEventListener('click', () => { $('consOv').hidden = true; document.body.style.overflow = $('det').hidden ? '' : 'hidden'; });
 $('consOv').addEventListener('click', e => { if (e.target === $('consOv')) $('consClose').click(); });
 
@@ -627,13 +692,21 @@ $('copyCsv').addEventListener('click', async () => {
 
 /* ---------- campos (administrador) ---------- */
 let cfgDraft = [];
-function openCfg() { cfgDraft = campos().map(c => Object.assign({}, c)); drawCfg(); $('cfgMsg').textContent = ''; $('cfg').hidden = false; document.body.style.overflow = 'hidden'; }
+function openCfg() { cfgDraft = campos().map(c => Object.assign({}, c, { ops: (c.ops || []).slice() })); drawCfg(); $('cfgMsg').textContent = ''; $('cfg').hidden = false; document.body.style.overflow = 'hidden'; }
 function drawCfg() {
   $('cfgList').innerHTML = `<div class="cf"><span></span><b>Nombre del equipo · Cantidad</b><span class="hint">siempre</span></div>` +
     cfgDraft.map((c, i) => `<div class="cf" data-i="${i}">
       <div class="ud"><button type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button><button type="button" data-dn="${i}" ${i === cfgDraft.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button></div>
       <div><input type="text" data-l="${i}" value="${esc(c.l)}" aria-label="Nombre del campo">${esExtra(c.k) ? `<button type="button" class="del" data-rm="${i}" style="min-height:30px;font-size:13px;margin-top:4px">Quitar campo</button>` : ''}</div>
-      <div class="tg"><label><input type="checkbox" data-sh="${i}" ${c.show ? 'checked' : ''}> Mostrar</label><label><input type="checkbox" data-al="${i}" ${c.alta ? 'checked' : ''}> Pedir al crear</label></div></div>`).join('');
+      <div class="tg"><label><input type="checkbox" data-sh="${i}" ${c.show ? 'checked' : ''}> Mostrar</label><label><input type="checkbox" data-al="${i}" ${c.alta ? 'checked' : ''}> Pedir al crear</label>${['fecha','serie','notas','codigo'].includes(c.k) ? '' : `<label><input type="checkbox" data-li="${i}" ${c.tipo === 'lista' ? 'checked' : ''}> Lista desplegable</label>`}</div>
+      ${c.tipo === 'lista' ? `<div class="full lista"><label class="hint" for="ops_${i}">Opciones de «${esc(c.l)}» (una por línea, en el orden que quieras)</label><textarea id="ops_${i}" data-op="${i}">${esc((c.ops || []).join('\n'))}</textarea>${usoHTML(c, i)}</div>` : ''}</div>`).join('');
+}
+function usoHTML(c, i) {
+  const ops = c.ops || [], cnt = {};
+  for (const it of items) { const v = String(getVal(it, c.k) || '').trim(); if (v && !ops.includes(v)) cnt[v] = (cnt[v] || 0) + 1; }
+  const vs = Object.keys(cnt); if (!vs.length) return '';
+  return `<div class="uso"><span class="hint">Textos escritos por el equipo que no están en la lista:</span>` + vs.map(v => `<div class="usorow"><span>«${esc(v)}» · ${cnt[v]} equipo${cnt[v] > 1 ? 's' : ''}</span>
+    <select data-rv="${i}" data-old="${esc(v)}" aria-label="Cambiar «${esc(v)}» por"><option value="">Cambiar por…</option>${ops.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__keep">Agregarlo a la lista</option></select></div>`).join('') + `</div>`;
 }
 $('cfgList').addEventListener('click', e => {
   const t = e.target, mv = (a, b) => { [cfgDraft[a], cfgDraft[b]] = [cfgDraft[b], cfgDraft[a]]; drawCfg(); };
@@ -641,23 +714,39 @@ $('cfgList').addEventListener('click', e => {
   else if (t.dataset.dn) mv(+t.dataset.dn, +t.dataset.dn + 1);
   else if (t.dataset.rm) { cfgDraft.splice(+t.dataset.rm, 1); drawCfg(); }
 });
-$('cfgList').addEventListener('change', e => {
+$('cfgList').addEventListener('change', async e => {
   const t = e.target;
+  if (t.dataset.li) { const c = cfgDraft[+t.dataset.li]; c.tipo = t.checked ? 'lista' : 'texto'; if (t.checked && !(c.ops || []).length) c.ops = uniq(items, c.k).length ? uniq(items, c.k) : (DEF_OPS[c.k] || []).slice(); drawCfg(); return; }
+  if (t.dataset.rv && t.value) {
+    const c = cfgDraft[+t.dataset.rv], viejo = t.dataset.old;
+    if (t.value === '__keep') { c.ops = [...(c.ops || []), viejo]; drawCfg(); return; }
+    const nuevo = t.value, lista = items.filter(it => String(getVal(it, c.k) || '').trim() === viejo);
+    for (const it of lista) await reemplazar(it, c.k, nuevo);
+    $('cfgMsg').textContent = `✓ «${viejo}» cambiado por «${nuevo}» en ${lista.length} equipo${lista.length > 1 ? 's' : ''}.`;
+    render(); syncUI(); sync(); drawCfg(); return;
+  }
   if (t.dataset.sh) cfgDraft[+t.dataset.sh].show = t.checked;
   if (t.dataset.al) { cfgDraft[+t.dataset.al].alta = t.checked; if (t.checked) cfgDraft[+t.dataset.al].show = true; drawCfg(); }
 });
-$('cfgList').addEventListener('input', e => { const t = e.target; if (t.dataset.l) cfgDraft[+t.dataset.l].l = t.value.slice(0, 60); });
+$('cfgList').addEventListener('input', e => { const t = e.target; if (t.dataset.l) cfgDraft[+t.dataset.l].l = t.value.slice(0, 60); if (t.dataset.op) cfgDraft[+t.dataset.op].ops = t.value.split('\n').map(x => x.trim()).filter(Boolean); });
+async function reemplazar(it, k, nuevo) {
+  const data = {}, prev = {};
+  if (esExtra(k)) { let ex = {}; try { ex = JSON.parse(it.extras || '{}') || {}; } catch {} prev.extras = it.extras || ''; ex[k] = nuevo; data.extras = JSON.stringify(ex); }
+  else { prev[k] = it[k] || ''; data[k] = nuevo; }
+  const full = {}; for (const f of ['codigo','nombre','categoria','marca','modelo','serie','estado','ubicacion','responsable','unidad','fecha','notas','fotoId','extras']) full[f] = it[f] ?? '';
+  await putOp({ opId: uid('op_'), t: Date.now(), kind: 'update', id: it.id, data, prev, full });
+}
 $('cfgAdd').addEventListener('click', () => {
   const l = $('cfgNew').value.trim(); if (!l) { $('cfgNew').focus(); return; }
-  cfgDraft.push({ k: 'x_' + Date.now().toString(36), l: l.slice(0, 60), show: true, alta: false }); $('cfgNew').value = ''; drawCfg();
+  cfgDraft.push({ k: 'x_' + Date.now().toString(36), l: l.slice(0, 60), show: true, alta: false, tipo: 'texto', ops: [] }); $('cfgNew').value = ''; drawCfg();
 });
 $('cfgReset').addEventListener('click', () => { cfgDraft = DEF_CAMPOS.map(c => Object.assign({}, c)).concat(cfgDraft.filter(c => esExtra(c.k))); drawCfg(); });
 $('cfgSave').addEventListener('click', async () => {
-  const valor = cfgDraft.map(c => ({ k: c.k, l: c.l.trim() || (DEF_CAMPOS.find(d => d.k === c.k) || {}).l || c.k, show: !!c.show, alta: !!c.alta }));
+  const valor = cfgDraft.map(c => ({ k: c.k, l: c.l.trim() || (DEF_CAMPOS.find(d => d.k === c.k) || {}).l || c.k, show: !!c.show, alta: !!c.alta, tipo: c.tipo || 'texto', ops: c.tipo === 'lista' ? (c.ops || []).filter(Boolean) : [] }));
   $('cfgSave').disabled = true; $('cfgMsg').textContent = 'Guardando…';
-  try { const r = await api('setConfig', { clave: 'campos', valor }, 30000); recibir({ config: r.config }); render(); $('cfgMsg').textContent = '✓ Guardado. Los demás teléfonos lo verán al sincronizar.'; }
-  catch (err) { $('cfgMsg').textContent = 'No se pudo guardar (necesitas señal): ' + err.message; }
-  finally { $('cfgSave').disabled = false; }
+  server.config = Object.assign({}, server.config, { campos: valor }); LS.set('config', server.config); LS.set('cfgDirty', true); render();
+  $('cfgMsg').textContent = (await subirConfig()) ? '✓ Guardado. Los demás teléfonos lo verán al sincronizar.' : 'Guardado en este teléfono. Se enviará a todos cuando haya señal.';
+  $('cfgSave').disabled = false;
 });
 $('cfgBtn').addEventListener('click', openCfg);
 $('cfgClose').addEventListener('click', () => { $('cfg').hidden = true; document.body.style.overflow = ''; });
