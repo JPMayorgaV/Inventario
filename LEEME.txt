@@ -1,0 +1,56 @@
+INVENTARIO DE EQUIPOS — INSTALACIÓN (una sola vez, ~15 min)
+
+CONTENIDO
+  apps-script/Codigo.gs  → el servidor (va en tu Google Sheet)
+  web/                   → la app (va en GitHub Pages)
+
+PASO 1 — Crear la hoja y el servidor (Google)
+  Desde el celular usa Chrome/Safari en "versión de escritorio"; el app de Sheets no tiene el menú necesario.
+  1. sheets.new → ponle de nombre "Inventario de equipos".
+  2. Menú Extensiones → Apps Script.
+  3. Borra lo que haya y pega TODO el contenido de Codigo.gs. Guarda (ícono de disquete).
+  4. Arriba elige la función "setup" → Ejecutar → Revisar permisos → tu cuenta →
+     "Configuración avanzada" → "Ir a ... (no seguro)" → Permitir.
+     (Es seguro: el script es tuyo y solo toca esta hoja y una carpeta de fotos en tu Drive.)
+  5. Implementar → Nueva implementación → tipo "Aplicación web":
+       Ejecutar como: Yo
+       Quién tiene acceso: Cualquier persona
+     → Implementar → copia la URL que termina en /exec.
+
+PASO 2 — Publicar la app (GitHub)
+  1. github.com → New repository → nombre: inventario → Public → Create.
+  2. "uploading an existing file" → sube TODOS los archivos de la carpeta web/
+     (index.html, app.js, sw.js, config.js, manifest.webmanifest y los 3 .png). Commit.
+  3. Abre config.js en GitHub → lápiz (editar) → pega la URL /exec entre las comillas → Commit.
+  4. Settings → Pages → Branch: main, carpeta / (root) → Save.
+     En 1–2 minutos tu link será: https://TU-USUARIO.github.io/inventario/
+
+PASO 3 — Tu teléfono primero (serás el administrador)
+  El PRIMER teléfono que se registra queda como administrador. Hazlo tú antes de pasar el link.
+  iPhone: abre el link en Safari → Compartir → "Agregar a inicio" → abre desde el ícono → escribe tu nombre.
+  Android: abre el link en Chrome → "Instalar app" (o menú ⋮ → Instalar) → abre → escribe tu nombre.
+
+PASO 4 — Tu equipo
+  Pásales el link. Cada uno instala, escribe su nombre y le aparece un código (ej. BA161A).
+  Tú abres la app → botón "Dispositivos" → compara el código → Aprobar.
+  Bloquear quita el acceso a ese teléfono al instante. Si alguien reenvía el link, esa persona
+  solo verá "esperando aprobación".
+
+CÓMO SE EVITA PERDER DATOS
+  - Todo se guarda primero en el teléfono y se sube al haber señal (reintenta solo).
+  - El servidor aplica los cambios uno por uno con candado; si llega un cambio repetido, lo ignora.
+  - Si dos personas editan el mismo equipo, se guardan los campos de cada una; si chocan en el mismo
+    campo queda el último y la app avisa.
+  - Nada se borra de verdad: queda "eliminado = SI" y todo cambio queda en la hoja Historial.
+
+SI CAMBIAS Codigo.gs MÁS ADELANTE
+  Implementar → Gestionar implementaciones → lápiz → Versión: Nueva versión → Implementar
+  (así la URL /exec no cambia).
+
+NOTAS
+  - Si cambias de teléfono o borras los datos del navegador, hay que aprobar el teléfono otra vez.
+  - Las fotos quedan en tu Drive en la carpeta "Inventario de equipos — fotos", visibles para quien
+    tenga el enlace exacto de cada foto. Si tu cuenta es institucional y no permite compartir por
+    enlace, las fotos no se verán en la app (avísame y lo resolvemos).
+  - Sin señal: la app abre, muestra la última copia y deja agregar/editar. La búsqueda con
+    Google Lens y en Google sí necesitan señal.

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Inventario de equipos</title>
+<meta name="theme-color" content="#0b4f6c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventario">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f8f9,#0c1418);--card:light-dark(#fff,#132028);--ink:light-dark(#0f1b21,#e8eff2);--mute:light-dark(#5a6b73,#93a6ae);--line:light-dark(#dfe6e9,#22343d);--sea:#0b4f6c;--sea2:light-dark(#0b4f6c,#4fb0d6);--acc:#f28c28;--ok:light-dark(#1f7a4d,#5fd39a);--warn:light-dark(#a35d00,#ffb454);--bad:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+h1,h2,h3{line-height:1.1;margin:0;font-weight:800;letter-spacing:-.01em}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button,.btn{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 16px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:inherit}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);border-color:var(--acc);color:#1a0d00}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{background:var(--sea);color:#fff;padding:calc(env(safe-area-inset-top) + 22px) 0 20px}
+header h1{font-size:clamp(30px,6vw,46px)}
+.hrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center}
+header .btn,header button{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3);color:#fff;min-height:38px;font-size:14px}
+.stats{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:18px}
+.stats div{font-size:13px;color:#cfe3ec}
+.stats b{display:block;font-size:30px;line-height:1;color:#fff}
+.stats .a b{color:var(--acc)}
+#who{font-size:13px;color:#cfe3ec;margin-top:12px}
+
+.tools{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0}
+.tools .wrap{display:flex;flex-wrap:wrap;gap:8px}
+.tools input,.tools select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 12px}
+#q{flex:1 1 220px}.tools select{flex:1 1 140px;max-width:220px}
+#sync{padding:10px 0;font-size:14px;font-weight:600}
+#sync.off{background:light-dark(#fff1e0,#3a2408);color:var(--warn)}
+#sync.busy{background:light-dark(#e6f1f6,#10303d);color:var(--sea2)}
+#sync.bad{background:light-dark(#fdecea,#3a1714);color:var(--bad)}
+#sync.okk{background:light-dark(#e8f5ee,#0f2a1d);color:var(--ok)}
+#sync .wrap{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+#sync button{min-height:36px;font-size:14px}
+#msg{padding:10px 0;color:var(--mute);font-size:14px}#msg.err{color:var(--bad)}
+
+main{padding:4px 0 110px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:12px}
+.it{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:left;font-weight:400;width:100%;height:auto;justify-content:stretch;align-items:start}
+.it img,.ph{width:96px;height:96px;border-radius:10px;object-fit:cover;background:light-dark(#e7eef1,#1b2b33);display:grid;place-items:center;color:var(--mute);font-size:12px}
+.it h3{font-size:18px;margin:2px 0 4px;overflow-wrap:anywhere}
+.sub{color:var(--mute);font-size:14px;overflow-wrap:anywhere;display:block}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:13px}
+.chip{border-radius:99px;padding:2px 9px;border:1px solid var(--line);white-space:nowrap}
+.e-ok{color:var(--ok);border-color:currentColor}.e-uso{color:var(--sea2);border-color:currentColor}.e-rep{color:var(--warn);border-color:currentColor}.e-baja{color:var(--mute)}
+.pend{color:var(--warn);border-color:currentColor;font-weight:600}.dup{color:var(--bad);border-color:currentColor}
+.empty{grid-column:1/-1;background:var(--card);border:2px dashed var(--line);border-radius:14px;padding:32px;text-align:center;color:var(--mute)}
+.foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;align-items:center}
+.fab{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:6;height:56px;padding:0 22px;font-size:17px;border-radius:99px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+
+.ov{position:fixed;inset:0;z-index:20;background:rgba(5,15,20,.6);overflow:auto;padding:calc(env(safe-area-inset-top) + 12px) 12px 24px}
+.dlg{background:var(--card);border-radius:16px;max-width:640px;margin:0 auto;padding:18px}
+.dlg h2{font-size:24px;margin-bottom:12px}
+.pick{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:start;margin-bottom:12px}
+.pick img,.pick .ph{width:120px;height:120px;border-radius:12px;object-fit:cover}
+.pick .btns{display:flex;flex-direction:column;gap:8px}
+.pick label.btn{text-align:center}
+.hint{font-size:14px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.full{grid-column:1/-1}
+@media(max-width:480px){.grid{grid-template-columns:minmax(0,1fr)}}
+.f label{display:block;font-size:13px;color:var(--mute);margin-bottom:3px}
+.f input,.f select,.f textarea{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px}
+.f textarea{min-height:70px;resize:vertical}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.links .btn{min-height:38px;font-size:14px}
+.act{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:space-between}
+.act div{display:flex;gap:8px;flex-wrap:wrap}
+.del{color:var(--bad)}
+.keep{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:light-dark(#eef5f8,#10262f);border-radius:10px;padding:6px 10px;margin-bottom:12px;font-size:15px}
+.keep label{display:flex;gap:8px;align-items:center;min-height:40px;cursor:pointer}
+.keep input{width:20px;height:20px;accent-color:var(--acc)}
+.keep button{min-height:36px;font-size:14px}
+.filled{background:light-dark(#fff7ec,#2a2010)!important}
+.warnbox{background:light-dark(#fdecea,#3a1714);border-radius:10px;padding:12px;margin-top:12px}
+
+/* Pantalla de acceso */
+#gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:var(--sea);color:#fff}
+#gate .box{width:100%;max-width:440px}
+#gate h1{font-size:40px;margin-bottom:10px}
+#gate p{color:#d6e8ef;margin:0 0 14px}
+#gate input{width:100%;min-height:52px;border-radius:12px;border:0;padding:0 14px;font-size:18px;color:#0f1b21;background:#fff}
+#gate button{width:100%;margin-top:10px;min-height:52px;font-size:17px}
+#gate .code{font-size:34px;font-weight:800;letter-spacing:.08em;color:var(--acc);margin:6px 0 14px}
+#gate .note{background:rgba(255,255,255,.12);border-radius:12px;padding:12px 14px;font-size:15px;margin-top:16px}
+#gate .ghost{background:transparent;border-color:rgba(255,255,255,.35);color:#fff}
+
+.dev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding:10px 0}
+.dev .b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.dev button{min-height:38px;font-size:14px;padding:0 10px}
+</style>
+</head>
+<body>
+
+<section id="gate" hidden>
+  <div class="box">
+    <h1>Inventario de equipos</h1>
+    <div id="gInstall" class="note" hidden>
+      <b>Primero instálala en tu iPhone</b><br>
+      Toca el botón Compartir <span aria-hidden="true">⬆︎</span> de Safari → «Agregar a inicio». Luego abre la app desde el ícono nuevo y regístrate ahí.
+      <button type="button" class="ghost" id="gSkip">Continuar sin instalar</button>
+    </div>
+    <form id="gNew" hidden>
+      <p>Escribe tu nombre. El administrador aprobará este teléfono una sola vez y después podrás usar la app incluso sin señal.</p>
+      <input id="gName" autocomplete="name" placeholder="Nombre y apellido" maxlength="60" required>
+      <button class="pri" id="gSend">Solicitar acceso</button>
+      <div id="gErr" style="margin-top:10px;color:#ffd0c8"></div>
+    </form>
+    <div id="gWait" hidden>
+      <p>Hola <b id="gWho"></b>. Tu solicitud llegó. Pide al administrador que apruebe este teléfono:</p>
+      <div class="code" id="gCode"></div>
+      <p>Esta pantalla se actualiza sola cuando te aprueben.</p>
+      <button class="pri" id="gCheck">Revisar ahora</button>
+      <div id="gWErr" style="margin-top:10px;color:#ffd0c8"></div>
+    </div>
+    <div id="gBlock" hidden>
+      <p>Este teléfono no tiene acceso al inventario. Si crees que es un error, habla con el administrador.</p>
+      <button class="ghost" id="gRecheck">Volver a revisar</button>
+    </div>
+    <div id="gConfig" hidden>
+      <p>Falta configurar la dirección del servidor (archivo <b>config.js</b>).</p>
+    </div>
+    <button type="button" class="ghost" id="gA2hs" hidden>Instalar la app en este teléfono</button>
+  </div>
+</section>
+
+<div id="app" hidden>
+<header>
+  <div class="wrap">
+    <div class="hrow">
+      <h1>Inventario de equipos</h1>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="a2hs" hidden>Instalar app</button>
+        <button id="admBtn" hidden>Dispositivos</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div><b id="sTot">–</b>equipos</div>
+      <div><b id="sOk">–</b>operativos</div>
+      <div><b id="sUso">–</b>prestados / en uso</div>
+      <div class="a"><b id="sRep">–</b>en reparación o dañados</div>
+    </div>
+    <div id="who"></div>
+  </div>
+</header>
+<div class="tools">
+  <div class="wrap">
+    <input id="q" type="search" placeholder="Buscar nombre, marca, código, serie…" aria-label="Buscar">
+    <select id="fCat" aria-label="Categoría"></select>
+    <select id="fEst" aria-label="Estado"></select>
+    <select id="fUbi" aria-label="Ubicación"></select>
+    <button id="addBtn" class="pri">+ Agregar equipo</button>
+  </div>
+</div>
+<div id="sync" role="status" hidden><div class="wrap"><span id="syncTxt"></span><button type="button" id="syncNow">Sincronizar ahora</button></div></div>
+<main>
+  <div class="wrap">
+    <div id="msg"></div>
+    <div id="list"></div>
+    <div class="foot">
+      <button id="copyCsv">Copiar tabla (para Excel / Sheets)</button>
+      <span id="copyMsg" class="hint"></span>
+    </div>
+  </div>
+</main>
+<button class="pri fab" id="fab">+ Agregar</button>
+</div>
+
+<div class="ov" id="ov" hidden role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <form class="dlg" id="form">
+    <h2 id="dTitle">Nuevo equipo</h2>
+    <div id="keepRow" class="keep">
+      <label><input type="checkbox" id="keep"> Mantener datos del último equipo</label>
+      <button type="button" id="clearF">Limpiar</button>
+    </div>
+    <div class="pick">
+      <div id="prev" class="ph">Sin foto</div>
+      <div class="btns">
+        <button type="button" class="pri" id="camBtn">📷 Tomar foto</button>
+        <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+        <label class="btn" for="gal">Elegir de galería</label>
+        <input id="gal" type="file" accept="image/*" hidden>
+        <div class="hint">La foto se guarda en el teléfono y se sube al sincronizar.</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="f full"><label for="nombre">Nombre del equipo *</label><input id="nombre" required maxlength="120" list="nomList"></div>
+      <div class="f"><label for="marca">Marca</label><input id="marca" list="marList"></div>
+      <div class="f"><label for="modelo">Modelo</label><input id="modelo" list="modList"></div>
+      <div class="full links">
+        <button type="button" class="btn" id="lens">🔍 Buscar por foto (Google Lens)</button>
+        <a class="btn" id="gLink" href="https://www.google.com" target="_blank" rel="noopener">Buscar nombre en Google ↗</a>
+      </div>
+      <div class="f"><label for="codigo">Código de inventario</label><input id="codigo"></div>
+      <div class="f"><label for="serie">N.º de serie</label><input id="serie"></div>
+      <div class="f"><label for="categoria">Categoría</label><input id="categoria" list="catList"></div>
+      <div class="f"><label for="estado">Estado</label><select id="estado"></select></div>
+      <div class="f"><label for="ubicacion">Ubicación</label><input id="ubicacion" list="ubiList" placeholder="Ej. Bodega Floreana"></div>
+      <div class="f"><label for="responsable">Responsable / quién lo tiene</label><input id="responsable" list="resList"></div>
+      <div class="f"><label for="cantidad">Cantidad</label><input id="cantidad" type="number" min="0" inputmode="numeric" value="1"></div>
+      <div class="f"><label for="fecha">Fecha de adquisición</label><input id="fecha" type="date"></div>
+      <div class="f full"><label for="notas">Notas / descripción</label><textarea id="notas"></textarea></div>
+    </div>
+    <datalist id="nomList"></datalist><datalist id="marList"></datalist><datalist id="modList"></datalist><datalist id="catList"></datalist><datalist id="ubiList"></datalist><datalist id="resList"></datalist>
+    <div id="stamp" class="hint" style="margin-top:10px"></div>
+    <div id="confirm" class="warnbox" hidden>¿Eliminar este equipo del inventario para todos? Quedará registrado en el historial.
+      <div style="display:flex;gap:8px;margin-top:8px"><button type="button" id="delYes" class="del">Sí, eliminar</button><button type="button" id="delNo">Cancelar</button></div>
+    </div>
+    <div class="act">
+      <div><button type="button" id="delBtn" class="del">Eliminar</button><button type="button" id="dupBtn">Duplicar</button></div>
+      <div><button type="button" id="cancel">Cancelar</button><button type="submit" class="pri">Guardar</button></div>
+    </div>
+    <div id="fMsg" style="font-size:14px;color:var(--bad);margin-top:8px"></div>
+  </form>
+</div>
+
+<div id="camV" hidden>
+  <video id="vid" playsinline muted autoplay></video>
+  <div class="cbar">
+    <button type="button" id="camX">Cancelar</button>
+    <button type="button" id="shot" aria-label="Tomar foto"></button>
+    <button type="button" id="camFlip">Girar</button>
+  </div>
+  <div id="camErr"></div>
+</div>
+<style>
+#camV{position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column}
+#camV video{flex:1;width:100%;min-height:0;object-fit:cover}
+.cbar{display:flex;justify-content:space-around;align-items:center;padding:16px 16px calc(20px + env(safe-area-inset-bottom));background:#000}
+.cbar button{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.3);color:#fff}
+#shot{width:74px;height:74px;border-radius:50%;background:#fff;border:6px solid rgba(255,255,255,.4);padding:0}
+#camErr{position:absolute;top:40%;left:16px;right:16px;color:#fff;text-align:center}
+</style>
+<div class="ov" id="adm" hidden role="dialog" aria-modal="true" aria-labelledby="admT">
+  <div class="dlg">
+    <div class="hrow" style="margin-bottom:8px"><h2 id="admT" style="margin:0">Dispositivos</h2><button type="button" id="admClose">Cerrar</button></div>
+    <p class="hint" style="margin-top:0">Aprueba solo a quien conozcas. Compara el código que ve la persona en su pantalla. Bloquear quita el acceso a ese teléfono al instante.</p>
+    <div id="admMsg" class="hint"></div>
+    <div id="admList"></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
